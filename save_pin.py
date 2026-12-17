@@ -10,7 +10,7 @@ from engine.storage import save_credentials, load_credentials
 
 def main():
     print("=" * 68)
-    print("             WINDOWS HELLO REFINED - PIN AUTO-UNLOCK")
+    print("             HAZE UNLOCK - PIN AUTO-UNLOCK")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")
@@ -42,7 +42,7 @@ def main():
     print("\nHow It Works Now:")
     print(" 1. Press [Win + L] to lock your screen.")
     print(" 2. Look at your camera (it recognizes your face in ~1 second).")
-    print(" 3. Windows Hello Refined verifies your face and unlocks your PC instantly!")
+    print(" 3. Haze Unlock verifies your face and unlocks your PC instantly!")
     print(" 4. If face is not recognized, your PIN remains available to enter manually.")
     print("=" * 65 + "\n")
     return 0

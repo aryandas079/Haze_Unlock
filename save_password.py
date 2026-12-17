@@ -30,7 +30,7 @@ def get_account_identities():
 
 def main():
     print("=" * 65)
-    print("      WINDOWS HELLO REFINED - AUTO-UNLOCK CREDENTIAL SETUP")
+    print("      HAZE UNLOCK - AUTO-UNLOCK CREDENTIAL SETUP")
     print("=" * 65)
     print("To automatically unlock your Windows desktop when your face is recognized,")
     print("Windows requires your account password (stored securely using Windows DPAPI).")

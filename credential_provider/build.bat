@@ -11,7 +11,7 @@ if not defined VCVARS (
 if defined VCVARS call "%VCVARS%"
 
 echo ===================================================================
-echo        WINDOWS HELLO REFINED - CREDENTIAL PROVIDER BUILD
+echo        HAZE UNLOCK - CREDENTIAL PROVIDER BUILD
 echo                        Made by Aryan Das
 echo          GitHub:   https://github.com/aryandas079 (@aryandas079)
 echo          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)

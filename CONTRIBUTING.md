@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping improve Windows Hello Refined.
+Thank you for helping improve Haze Unlock.
 
 ## Before you start
 

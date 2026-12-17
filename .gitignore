@@ -22,4 +22,7 @@ data/
 # Windows
 Thumbs.db
 Desktop.ini
-Windows Hello Refined/
+Haze Unlock/
+
+Desktop/bin/
+Desktop/obj/

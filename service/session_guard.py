@@ -34,7 +34,7 @@ class SessionGuard:
 
     def start(self):
         print("=" * 60)
-        print("   WINDOWS HELLO REFINED - PRESENCE & WALK-AWAY LOCK")
+        print("   HAZE UNLOCK - PRESENCE & WALK-AWAY LOCK")
         print(f"   Auto-lock after {label(self.away_timeout)} of absence.")
         print("=" * 60)
         if self.away_timeout is None:
@@ -87,7 +87,7 @@ class SessionGuard:
 
 if __name__ == "__main__":
     print("=" * 68)
-    print("          WINDOWS HELLO REFINED - PRESENCE AUTO-LOCK GUARD")
+    print("          HAZE UNLOCK - PRESENCE AUTO-LOCK GUARD")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")

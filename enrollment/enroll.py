@@ -32,7 +32,7 @@ def draw_hud(frame, face, step_info, current_samples, total_samples, liveness_ok
     cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
 
     # Title & Step
-    step_title = f"WINDOWS HELLO ENROLLMENT: [{step_info['name']}]"
+    step_title = f"HAZE UNLOCK ENROLLMENT: [{step_info['name']}]"
     cv2.putText(frame, step_title, (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 200), 2)
     cv2.putText(frame, step_info['instruction'], (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
 
@@ -63,7 +63,7 @@ def draw_hud(frame, face, step_info, current_samples, total_samples, liveness_ok
 
 def run_enrollment(camera_index=0):
     print("=" * 68)
-    print("        WINDOWS HELLO REFINED - BIOMETRIC ENROLLMENT")
+    print("        HAZE UNLOCK - BIOMETRIC ENROLLMENT")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")
@@ -85,7 +85,7 @@ def run_enrollment(camera_index=0):
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
-    cv2.namedWindow("Windows Hello Refined - Enrollment", cv2.WINDOW_AUTOSIZE)
+    cv2.namedWindow("Haze Unlock - Enrollment", cv2.WINDOW_AUTOSIZE)
 
     step_idx = 0
     step_samples = 0
@@ -130,7 +130,7 @@ def run_enrollment(camera_index=0):
                 msg = det_msg
 
             draw_hud(frame, face, current_step, step_samples, len(collected_embeddings), liveness_ok, msg, engine=engine)
-            cv2.imshow("Windows Hello Refined - Enrollment", frame)
+            cv2.imshow("Haze Unlock - Enrollment", frame)
 
             key = cv2.waitKey(1) & 0xFF
             if key == 27 or key == ord('q'):  # ESC or q
@@ -150,7 +150,7 @@ def run_enrollment(camera_index=0):
             cv2.rectangle(frame, (50, h//2 - 50), (w - 50, h//2 + 50), (0, 180, 0), -1)
             cv2.putText(frame, "ENROLLMENT COMPLETE!", (w//2 - 160, h//2 + 10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
-            cv2.imshow("Windows Hello Refined - Enrollment", frame)
+            cv2.imshow("Haze Unlock - Enrollment", frame)
             cv2.waitKey(2000)
 
         return True

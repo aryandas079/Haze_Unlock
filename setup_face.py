@@ -32,7 +32,7 @@ STEPS = [
 
 def print_header():
     print("=" * 68)
-    print("        WINDOWS HELLO REFINED - ONE-TIME BIOMETRIC ENROLLMENT")
+    print("        HAZE UNLOCK - ONE-TIME BIOMETRIC ENROLLMENT")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")
@@ -123,7 +123,7 @@ def main():
         for _ in range(3):
             cap.read()
 
-        window_title = "Windows Hello - Face Setup"
+        window_title = "Haze Unlock - Face Setup"
         cv2.namedWindow(window_title, cv2.WINDOW_AUTOSIZE)
 
         step_idx = 0

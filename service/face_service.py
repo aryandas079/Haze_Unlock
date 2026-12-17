@@ -28,8 +28,8 @@ from engine.face_engine import FaceEngine
 from engine.storage import load_profile, load_credentials
 from service.presence_config import CHECK_INTERVAL, label, load_timeout, max_missed_checks
 
-PIPE_NAME = r"\\.\pipe\WindowsHelloRefinedPipe"
-LOG_FILE = r"C:\Users\Public\WindowsHelloRefined.log"
+PIPE_NAME = r"\\.\pipe\HazeUnlockPipe"
+LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
 MIN_LIVENESS_FRAMES = 2
 
 def log_service(msg):
@@ -147,7 +147,7 @@ class FaceDaemon:
     def _is_presence_service_running(self):
         """Check if standalone presence_service.py is running to avoid camera contention."""
         kernel32 = ctypes.windll.kernel32
-        h_mutex = kernel32.OpenMutexW(0x00100000, False, "Global\\WindowsHelloRefinedPresence")
+        h_mutex = kernel32.OpenMutexW(0x00100000, False, "Global\\HazeUnlockPresence")
         if h_mutex:
             kernel32.CloseHandle(h_mutex)
             return True
@@ -535,7 +535,7 @@ class FaceDaemon:
                 pass
 
     def run_server(self):
-        log_service(f"Windows Hello Refined Service active on {PIPE_NAME}")
+        log_service(f"Haze Unlock Service active on {PIPE_NAME}")
         log_service("Camera is IDLE (LED is OFF). Waiting for lock-screen requests and presence samples...")
 
         sa = get_pipe_security_attributes()
@@ -573,7 +573,7 @@ class FaceDaemon:
 def acquire_daemon_instance():
     """Ensure only one FaceDaemon process runs at a time."""
     kernel32 = ctypes.windll.kernel32
-    mutex = kernel32.CreateMutexW(None, False, "Global\\WindowsHelloRefinedDaemon")
+    mutex = kernel32.CreateMutexW(None, False, "Global\\HazeUnlockDaemon")
     if not mutex:
         return None
     if kernel32.GetLastError() == 183:
@@ -585,7 +585,7 @@ def acquire_daemon_instance():
 
 if __name__ == "__main__":
     print("=" * 68)
-    print("        WINDOWS HELLO REFINED - BACKGROUND BIOMETRIC SERVICE")
+    print("        HAZE UNLOCK - BACKGROUND BIOMETRIC SERVICE")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")
