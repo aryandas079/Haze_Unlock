@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-title Windows Hello Refined - Complete Uninstaller
+title Haze Unlock - Complete Uninstaller
 
 :: Ensure working directory is the script directory
 cd /d "%~dp0"
@@ -21,7 +21,7 @@ if %errorLevel% neq 0 (
 
 cls
 echo ===================================================================
-echo            WINDOWS HELLO REFINED - ALL-IN-ONE UNINSTALLER
+echo            HAZE UNLOCK - ALL-IN-ONE UNINSTALLER
 echo                        Made by Aryan Das
 echo          GitHub:   https://github.com/aryandas079 (@aryandas079)
 echo          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)
@@ -38,7 +38,7 @@ set "GUID={C85B5F30-5B1D-4A4A-8A87-3E3F45E412A8}"
 :: ---------------------------------------------------------------------
 echo [*] [1/4] Stopping background face service...
 taskkill /F /IM pythonw.exe >nul 2>&1
-schtasks /delete /tn "WindowsHelloRefinedPresence" /f >nul 2>&1
+schtasks /delete /tn "HazeUnlockPresence" /f >nul 2>&1
 echo       Background service stopped.
 echo.
 
@@ -46,9 +46,9 @@ echo.
 :: Step 2/4: Remove Boot and Logon Startup Tasks
 :: ---------------------------------------------------------------------
 echo [*] [2/4] Removing startup tasks and auto-start keys...
-schtasks /delete /tn "WindowsHelloRefinedDaemon" /f >nul 2>&1
-schtasks /delete /tn "WindowsHelloRefinedService" /f >nul 2>&1
-reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "WindowsHelloRefinedService" /f >nul 2>&1
+schtasks /delete /tn "HazeUnlockDaemon" /f >nul 2>&1
+schtasks /delete /tn "HazeUnlockService" /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "HazeUnlockService" /f >nul 2>&1
 echo       Scheduled boot tasks and registry run keys removed.
 echo.
 
@@ -88,12 +88,12 @@ echo ===================================================================
 echo                   UNINSTALLATION COMPLETE
 echo ===================================================================
 echo.
-echo Windows Hello Refined has been completely removed from your device:
+echo Haze Unlock has been completely removed from your device:
 echo   - Background face service stopped and scheduled tasks deleted.
 echo   - Native Credential Provider unregistered from Windows Logon.
 echo   - Default Windows Hello PIN and Password login are 100%% untouched.
 echo.
-echo Thank you for using Windows Hello Refined!
+echo Thank you for using Haze Unlock!
 echo   Author:   Aryan Das
 echo   GitHub:   https://github.com/aryandas079 (@aryandas079)
 echo   LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)

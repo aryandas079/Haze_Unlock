@@ -13,7 +13,7 @@ from engine.storage import load_profile
 
 def run_live_test(camera_index=0):
     print("=" * 68)
-    print("       WINDOWS HELLO REFINED - LIVE BIOMETRIC TEST HUD")
+    print("       HAZE UNLOCK - LIVE BIOMETRIC TEST HUD")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")
@@ -41,7 +41,7 @@ def run_live_test(camera_index=0):
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
-    cv2.namedWindow("Windows Hello Refined - Live Test", cv2.WINDOW_AUTOSIZE)
+    cv2.namedWindow("Haze Unlock - Live Test", cv2.WINDOW_AUTOSIZE)
 
     prev_time = time.time()
     fps = 0.0
@@ -123,7 +123,7 @@ def run_live_test(camera_index=0):
             perf_text = f"{proc_ms:.1f}ms | {fps:.1f} FPS"
             cv2.putText(frame, perf_text, (w - 170, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1)
 
-            cv2.imshow("Windows Hello Refined - Live Test", frame)
+            cv2.imshow("Haze Unlock - Live Test", frame)
 
             key = cv2.waitKey(1) & 0xFF
             if key == 27 or key == ord('q'):

@@ -1,0 +1,122 @@
+<UserControl x:Class="HazeUnlock.AboutView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="Row" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="10,12"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style x:Key="Badge" TargetType="Border">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Background" Value="#0D000000"/>
+            <Setter Property="CornerRadius" Value="10"/>
+        </Style>
+        <Style x:Key="Detail" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel Spacing="18" SizeChanged="LayoutChanged">
+        <Grid Background="#122321" CornerRadius="18" Padding="26,20" ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="6" VerticalAlignment="Center">
+                <Border Background="#20FFFFFF" CornerRadius="12" Padding="10,3" HorizontalAlignment="Left">
+                    <TextBlock x:Name="AboutVersionText" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+                </Border>
+                <TextBlock Text="Haze Unlock" FontSize="27" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap"/>
+                <TextBlock Text="Face sign-in and walk-away locking on this PC." Foreground="#DCE9E5" TextWrapping="Wrap"/>
+                <Button Margin="0,10,0,0" Background="White" Foreground="Black" CornerRadius="9" Padding="14,8"
+                        Click="OpenExternalUrl_Click" Tag="https://github.com/aryandas079/Windows-Hello-Refined">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE734;" FontSize="15"/>
+                        <TextBlock Text="Star on GitHub" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <Grid x:Name="Artwork" Grid.Column="1" Width="180" Height="160">
+                <Ellipse x:Name="Halo" Width="160" Height="160" Stroke="#30FFFFFF" StrokeThickness="1"/>
+                <Ellipse Width="124" Height="124" Fill="#16FFFFFF" Stroke="#38FFFFFF"/>
+                <Image x:Name="Mark" Width="84" Height="84"/>
+            </Grid>
+        </Grid>
+        <Grid x:Name="Groups" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16">
+        <StackPanel  Spacing="10" Background="White" CornerRadius="16" Padding="10,16,10,10">
+            <TextBlock Text="Developed by Aryan Das" FontSize="21" Margin="12,0" TextWrapping="Wrap" FontWeight="SemiBold"/>
+            <StackPanel Spacing="4">
+                <Button Style="{StaticResource Row}" Click="OpenExternalUrl_Click" Tag="https://www.linkedin.com/in/iam-aryandas" AutomationProperties.Name="LinkedIn">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Grid Width="36"><Image x:Name="LinkedInMark" Width="24" Height="24"/></Grid>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="LinkedIn" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="@iam-aryandas" Style="{StaticResource Detail}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="12" Opacity="0.65"/>
+                    </Grid>
+                </Button>
+                <Button Style="{StaticResource Row}" Click="OpenExternalUrl_Click" Tag="https://github.com/aryandas079" AutomationProperties.Name="GitHub">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Grid Width="36"><Image x:Name="GitHubMark" Width="32" Height="32"/></Grid>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="GitHub" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="@aryandas079" Style="{StaticResource Detail}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="12" Opacity="0.65"/>
+                    </Grid>
+                </Button>
+                <Button Style="{StaticResource Row}" Click="ExploreOtherApps_Click"  AutomationProperties.Name="Explore other apps">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Grid Width="36"><Image x:Name="StoreMark" Width="26" Height="26"/></Grid>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="Explore other apps" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="Microsoft Store · aryandas" Style="{StaticResource Detail}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="12" Opacity="0.65"/>
+                    </Grid>
+                </Button>
+            </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="Help" Grid.Column="1" Spacing="10" Background="White" CornerRadius="16" Padding="10,16,10,10">
+            <TextBlock Text="Help and resources" Margin="12,0" FontSize="21" TextWrapping="Wrap" FontWeight="SemiBold"/>
+            <StackPanel Spacing="4">
+                <Button Style="{StaticResource Row}" Click="Privacy_Click"  AutomationProperties.Name="Privacy and security">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Border Style="{StaticResource Badge}"><FontIcon Glyph="&#xE72E;" FontSize="16"/></Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="Privacy and security" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="How your data is protected" Style="{StaticResource Detail}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.65"/>
+                    </Grid>
+                </Button>
+                <Button Style="{StaticResource Row}" Click="Info_Click"  AutomationProperties.Name="Guide and license">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Border Style="{StaticResource Badge}"><FontIcon Glyph="&#xE8A5;" FontSize="16"/></Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="Guide and license" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="Setup guide and Apache 2.0" Style="{StaticResource Detail}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.65"/>
+                    </Grid>
+                </Button>
+                <Button Style="{StaticResource Row}" Click="OpenLogs_Click"  AutomationProperties.Name="Service log">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Border Style="{StaticResource Badge}"><FontIcon Glyph="&#xE9D9;" FontSize="16"/></Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="Service log" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="Open in Notepad" Style="{StaticResource Detail}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Opacity="0.65"/>
+                    </Grid>
+                </Button>
+            </StackPanel>
+        </StackPanel>
+        </Grid>
+    </StackPanel>
+</UserControl>
+
+

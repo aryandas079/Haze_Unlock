@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a reproducible problem with Windows Hello Refined
+about: Report a reproducible problem with Haze Unlock
 title: "[Bug] "
 labels: bug
 assignees: ""

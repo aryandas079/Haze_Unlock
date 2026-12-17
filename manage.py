@@ -5,7 +5,7 @@ from service.presence_config import label, prompt_timeout, save_timeout
 
 def show_banner():
     print("=" * 68)
-    print("             WINDOWS HELLO REFINED - FACE ID SYSTEM")
+    print("             HAZE UNLOCK - FACE ID SYSTEM")
     print("                        Made by Aryan Das")
     print("          GitHub:   https://github.com/aryandas079 (@aryandas079)")
     print("          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)")
@@ -26,7 +26,7 @@ def main():
     print("  7. Unregister Credential Provider")
     print("  8. Run All-in-One Installer (install.bat)")
     print("  9. Run All-in-One Uninstaller (uninstall.bat)")
-    print(" 10. Preview Transparent Windows Hello HTML/SVG Animation")
+    print(" 10. Preview Transparent Haze Unlock HTML/SVG Animation")
     print(" 11. Set Face-Absence Auto-Lock Timeout")
     print("  0. Exit")
 

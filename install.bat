@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-title Windows Hello Refined - Complete Installer
+title Haze Unlock - Complete Installer
 
 :: Ensure working directory is the script directory
 cd /d "%~dp0"
@@ -21,7 +21,7 @@ if %errorLevel% neq 0 (
 
 cls
 echo ===================================================================
-echo             WINDOWS HELLO REFINED - ALL-IN-ONE INSTALLER
+echo             HAZE UNLOCK - ALL-IN-ONE INSTALLER
 echo                        Made by Aryan Das
 echo          GitHub:   https://github.com/aryandas079 (@aryandas079)
 echo          LinkedIn: https://linkedin.com/in/iam-aryandas (@iam-aryandas)
@@ -139,9 +139,9 @@ reg add "HKCR\CLSID\%GUID%\InprocServer32" /v "ThreadingModel" /d "Apartment" /f
 reg add "HKLM\SOFTWARE\Classes\CLSID\%GUID%\InprocServer32" /ve /d "%DLL%" /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Classes\CLSID\%GUID%\InprocServer32" /v "ThreadingModel" /d "Apartment" /f >nul 2>&1
 
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /ve /d "WindowsHelloRefined" /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /ve /d "Haze Unlock" /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /v "Disabled" /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /ve /d "WindowsHelloRefined" /f >nul 2>&1
+reg add "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /ve /d "Haze Unlock" /f >nul 2>&1
 
 echo       Registering COM module with regsvr32...
 regsvr32 /s "%DLL%"
@@ -155,12 +155,12 @@ echo [*] [4/5] Configuring automatic background startup...
 taskkill /F /IM pythonw.exe >nul 2>&1
 
 :: Register Windows Scheduled Task to run at system boot
-schtasks /create /tn "WindowsHelloRefinedDaemon" /tr "\"%PYTHONW%\" \"%SERVICE_PY%\"" /sc onstart /ru "SYSTEM" /rl highest /f >nul 2>&1
+schtasks /create /tn "HazeUnlockDaemon" /tr "\"%PYTHONW%\" \"%SERVICE_PY%\"" /sc onstart /ru "SYSTEM" /rl highest /f >nul 2>&1
 :: The presence watcher needs the interactive user's camera session, not SYSTEM.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$action=New-ScheduledTaskAction -Execute '%PYTHONW%' -Argument '\"%PRESENCE_PY%\"'; $trigger=New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $principal=New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType InteractiveToken -RunLevel Highest; Register-ScheduledTask -TaskName 'WindowsHelloRefinedPresence' -Action $action -Trigger $trigger -Principal $principal -Force" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$action=New-ScheduledTaskAction -Execute '%PYTHONW%' -Argument '\"%PRESENCE_PY%\"'; $trigger=New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $principal=New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType InteractiveToken -RunLevel Highest; Register-ScheduledTask -TaskName 'HazeUnlockPresence' -Action $action -Trigger $trigger -Principal $principal -Force" >nul 2>&1
 
 :: Register HKCU Run key for user logon redundancy
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "WindowsHelloRefinedService" /t REG_SZ /d "\"%PYTHONW%\" \"%SERVICE_PY%\"" /f >nul
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "HazeUnlockService" /t REG_SZ /d "\"%PYTHONW%\" \"%SERVICE_PY%\"" /f >nul
 echo       Boot startup task and user logon startup configured.
 echo.
 
@@ -183,7 +183,7 @@ echo.
 echo What was configured:
 echo   1. Face biometric profile enrolled with liveness verification.
 echo   2. Windows Hello PIN encrypted locally via Windows DPAPI.
-echo   3. Ambient Windows Hello face overlay integrated with lock screen.
+echo   3. Haze Unlock face overlay integrated with lock screen.
 echo   4. Credential Provider registered without cluttering sign-in tiles.
 echo   5. Automatic boot-time service scheduled for instant startup.
 echo   6. Camera turns ON only to verify face and turns OFF immediately.

@@ -18,8 +18,8 @@ if BASE_DIR not in sys.path:
 from engine.face_engine import FaceEngine
 from service.presence_config import CHECK_INTERVAL, label, load_timeout
 
-LOG_FILE = r"C:\Users\Public\WindowsHelloRefined.log"
-MUTEX_NAME = "Global\\WindowsHelloRefinedPresence"
+LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
+MUTEX_NAME = "Global\\HazeUnlockPresence"
 
 
 def log_service(message):

@@ -127,7 +127,7 @@ STDAPI DllRegisterServer()
     StringCchPrintfW(subKey, ARRAYSIZE(subKey), L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\%s", clsidStr);
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, subKey, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
-        const WCHAR* name = L"WindowsHelloRefined";
+        const WCHAR* name = L"Haze Unlock";
         RegSetValueExW(hKey, NULL, 0, REG_SZ, (const BYTE*)name, (DWORD)(wcslen(name) + 1) * sizeof(WCHAR));
         RegCloseKey(hKey);
     }

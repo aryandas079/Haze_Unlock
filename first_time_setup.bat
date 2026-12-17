@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-title Windows Hello Refined - First Time Device Setup
+title Haze Unlock - First Time Device Setup
 
 :: Ensure working directory is the script directory
 cd /d "%~dp0"
@@ -18,7 +18,7 @@ if %errorLevel% neq 0 (
 
 cls
 echo ===================================================================
-echo        WINDOWS HELLO REFINED - FIRST-TIME DEVICE SETUP
+echo        HAZE UNLOCK - FIRST-TIME DEVICE SETUP
 echo ===================================================================
 echo.
 
@@ -197,7 +197,7 @@ if not exist "%PROJ_DIR%\credential_provider\FaceCredentialProvider.dll" (
 echo.
 
 :: 7. Hand off to install.bat for enrollment, DLL registration, and service startup
-echo [*] [6/6] Launching Windows Hello Refined installer...
+echo [*] [6/6] Launching Haze Unlock installer...
 echo.
 call "%PROJ_DIR%\install.bat"
 exit /b %errorLevel%

@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an improvement for Windows Hello Refined
+about: Suggest an improvement for Haze Unlock
 title: "[Feature] "
 labels: enhancement
 assignees: ""
