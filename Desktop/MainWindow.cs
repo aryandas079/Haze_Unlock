@@ -24,7 +24,8 @@ public sealed partial class MainWindow : Window
         ("10 minutes",600), ("30 minutes",1800), ("1 hour",3600), ("Never",null)];
     static readonly string[] sounds = ["Default chime", "Windows Unlock", "Windows Notify", "Chimes", "Chord", "Ding", "Tada", "Silent", "Custom WAV"];
 
-    readonly StackPanel body = new() { MaxWidth = 1040, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(40, 36, 40, 32) };
+    System.Action? resizePreview;
+    readonly StackPanel body = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(40, 36, 40, 32) };
     readonly InfoBar notice = new() { IsClosable = true };
     readonly ScrollViewer scroll = new()
     {
@@ -98,6 +99,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(scroll, 1);
         root.Children.Add(scroll);
         scroll.Background = Palette.PaperBrush();
+        scroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         scroll.Content = body;
         root.SizeChanged += (_, e) =>
         {
@@ -107,9 +109,9 @@ public sealed partial class MainWindow : Window
         };
         scroll.SizeChanged += (_, e) =>
         {
-            double gap = e.NewSize.Width < 760 ? 22 : 36;
+            double gap = e.NewSize.Width < 760 ? 20 : 28;
             body.Padding = new Thickness(gap, 26, gap, 20);
-            body.Width = Math.Min(1040, Math.Max(280, e.NewSize.Width - 8));
+            resizePreview?.Invoke();
         };
         root.RequestedTheme = ElementTheme.Light;
         Content = root;
@@ -138,7 +140,6 @@ public sealed partial class MainWindow : Window
     static TextBlock Label(string text, double size = 14, bool semibold = false) => new()
     {
         Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, UseLayoutRounding = true,
-        
         FontWeight = semibold ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         VerticalAlignment = VerticalAlignment.Center
     };
@@ -234,6 +235,7 @@ public sealed partial class MainWindow : Window
         if (tab == index) return;
         StopCamera();
         tab = index;
+        resizePreview = null;
         body.Children.Clear();
         notice.IsOpen = false;
         if (index != 3) body.Children.Add(Masthead(index));
@@ -315,6 +317,7 @@ public sealed partial class MainWindow : Window
             info.ArgumentList.Add(FileAt(@"Desktop\camera.py"));
             info.ArgumentList.Add(mode);
             info.ArgumentList.Add(((int)number.Value).ToString());
+            info.ArgumentList.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Haze Unlock"));
             using var process = Process.Start(info)!;
             camera = process;
             var errors = process.StandardError.ReadToEndAsync();
@@ -643,14 +646,21 @@ public sealed partial class MainWindow : Window
         if (await SendCommand("RESTART") != null)
             for (int i = 0; i < 20 && await Status() != "Offline"; i++) await Task.Delay(250);
         using var process = Start(pythonw, @"service\face_service.py");
-        await Task.Delay(1500);
+        // Loading the face models takes several seconds, so wait for the pipe instead of a fixed delay.
+        string state = "Offline";
+        for (int i = 0; i < 40 && state == "Offline" && !process.HasExited; i++)
+        {
+            await Task.Delay(500);
+            state = await Status();
+        }
         if (process.HasExited) throw new IOException("The service exited. Check the installation.");
-        if (await Status() == "Offline") throw new IOException("The face service did not start.");
+        if (state == "Offline") throw new IOException("The face service did not start within 20 seconds. Open the service log.");
         Notify("Face service restarted with the saved profile.");
     }
 
     void About() => body.Children.Add(new AboutView());
 }
+
 
 
 

@@ -18,36 +18,28 @@ public sealed partial class MainWindow
             grid.Children.Add(right);
             return grid;
         }
-        static Border Card(UIElement child, int padding) => new() {
-            Child = child, Background = Palette.PaperBrush(), Padding = new Thickness(padding),
-            CornerRadius = new CornerRadius(16)
-        };
-        static FrameworkElement Connect(string glyph, string title, Button action)
-        {
-            var badge = new Border { Width = 32, Height = 32, Background = Tint(36),
-                CornerRadius = new CornerRadius(10), Child = Icon(glyph) };
-            return Card(Split(Actions(badge,Label(title,14,true)),action,GridLength.Auto),14);
-        }
+        static FrameworkElement Connect(string glyph, string title, Button action) =>
+            SectionFrame(Split(Actions(ToolIcon(glyph),Label(title,14,true)),action,GridLength.Auto),12);
 
-        var stage = new Grid { Height = 254, CornerRadius = new CornerRadius(13),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255,18,35,33)) };
-        var face = Icon("\uE77B",64);
+        var stage = new Grid { Height = 254, CornerRadius = new CornerRadius(8,8,0,0),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255,28,30,34)) };
+        var face = Icon("\uE77B",44);
         face.Foreground = Palette.PaperBrush();
         face.Opacity = .85;
         surface.Children.Insert(0,face);
-        surface.Background = Tint(96);
+        surface.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255,41,44,49));
         var ring = new Border { Child = surface, BorderThickness = new Thickness(2),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(180,217,244,230)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(160,255,255,255)),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        stage.Children.Add(ring);
-        message.Text = "Centre your face in the circle to begin.";
-        message.FontSize = 15;
-        message.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        message.Margin = new Thickness(6,6,6,4);
+        stage.Children.Add(Viewfinder(ring));
+        message.Text = "Look straight at the camera.";
+        message.FontSize = 14;
+        message.TextAlignment = TextAlignment.Left;
+        message.Margin = new Thickness(0);
         start.Content = Actions(Icon("\uE714"),Label("Start setup",14,true));
         var controls = Actions(start,stop);
         controls.HorizontalAlignment = HorizontalAlignment.Center;
-        controls.Margin = new Thickness(0,0,0,4);
+        
         void State()
         {
             bool idle = number.IsEnabled;
@@ -56,12 +48,12 @@ public sealed partial class MainWindow
         }
         number.IsEnabledChanged += (_,_) => State();
         State();
-        var preview = Card(Stack(stage,message,controls),10);
+        var preview = SectionFrame(Stack(stage,PreviewStrip(message,controls)),0);
 
         var percent = Label("0%",15,true);
         var bar = new ProgressBar { Maximum = 100, Height = 5, Foreground = Palette.AccentBrush(),
             Background = Palette.SurfaceBrush(), Margin = new Thickness(0,5,0,6) };
-        var list = Stack(Split(Label("Capture progress",17,true),percent,GridLength.Auto),bar);
+        var list = Stack(Split(Label("Enrollment",17,true),percent,GridLength.Auto),bar);
         string[] prompts = ["Look straight ahead","Turn slightly left","Turn slightly right","Tilt your head up",
             "Tilt your head down","Smile naturally","Relax your expression"];
         var steps = new List<(Border Badge, TextBlock Index, TextBlock Caption)>();
@@ -77,21 +69,25 @@ public sealed partial class MainWindow
         list.Children.Add(new Border { Height = 1, Background = Palette.SurfaceBrush(), Margin = new Thickness(0,7,0,6) });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(number,"Camera index");
         ToolTipService.SetToolTip(number,"Use 0 for the default camera.");
-        list.Children.Add(Split(Label("Camera index",14,true),number,GridLength.Auto));
-        var layout = Split(preview,Card(list,16),new GridLength(260));
-        layout.SizeChanged += (_,e) =>
+        list.Children.Add(Split(Label("Camera index",13),number,GridLength.Auto));
+        var layout = Split(preview,SectionFrame(list,14),new GridLength(260));
+        void FitSetup()
         {
-            var width = e.NewSize.Width;
-            layout.ColumnDefinitions[1].Width = new GridLength(Math.Clamp(Math.Round(width * .36),258,340));
-            stage.Height = Math.Clamp(Math.Round(width * .36),250,350);
+            var width = layout.ActualWidth;
+            if (width <= 0) return;
+            var rail = Math.Clamp(Math.Round(width * .29),266,420);
+            layout.ColumnDefinitions[1].Width = new GridLength(rail);
+            stage.Height = Math.Clamp(scroll.ActualHeight - 254, 250, Math.Max(250, width - rail - 32));
             surface.Width = surface.Height = stage.Height - 40;
             ring.CornerRadius = surface.CornerRadius = new CornerRadius(stage.Height / 2);
-            list.Spacing = Math.Clamp(Math.Round((stage.Height - 250) / 10) + 6,6,16);
-        };
+            list.Spacing = Math.Clamp(Math.Round((stage.Height - 250) / 10) + 4,4,40);
+        }
+        resizePreview = FitSetup;
+        layout.SizeChanged += (_,_) => FitSetup();
         body.Children.Add(layout);
         var links = Split(Connect("\uE72E","Windows PIN",Tool("Open PIN setup","save_pin.py")),
             Connect("\uE8D7","Windows sign-in",Installer(false)),new GridLength(1,GridUnitType.Star));
-        links.Margin = new Thickness(0,14,0,0);
+        links.Margin = new Thickness(0,16,0,0);
         body.Children.Add(links);
 
         int previous = -1;
@@ -105,7 +101,9 @@ public sealed partial class MainWindow
             {
                 var (badge,index,caption) = steps[i];
                 index.Text = i < current ? "✓" : (i+1).ToString();
-                badge.Background = i == current ? Palette.InkBrush() : i < current ? Tint(64) : Palette.SurfaceBrush();
+                badge.BorderBrush = i > current ? Hairline() : Palette.ClearBrush();
+                badge.BorderThickness = new Thickness(1);
+                badge.Background = i == current ? Palette.InkBrush() : i < current ? Tint(46) : Palette.ClearBrush();
                 index.Foreground = i == current ? Palette.PaperBrush() : Palette.InkBrush();
                 caption.FontWeight = i == current ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
                 caption.Opacity = i > current ? .68 : 1;

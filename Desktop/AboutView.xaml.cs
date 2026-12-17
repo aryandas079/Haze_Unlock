@@ -15,20 +15,17 @@ public sealed partial class AboutView : UserControl
         LinkedInMark.Source = Brand("LinkedIn");
         GitHubMark.Source = Brand("GitHub");
         StoreMark.Source = Brand("Store");
-        var c = Palette.Accent;
-        Halo.Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(100,c.R,c.G,c.B));
         AboutVersionText.Text = $"Version {typeof(App).Assembly.GetName().Version?.ToString(3)}";
     }
 
     void LayoutChanged(object sender, SizeChangedEventArgs e)
     {
         bool stack = e.NewSize.Width < 600;
-        Groups.ColumnSpacing = stack ? 0 : 16;
+        Groups.ColumnSpacing = stack ? 0 : 36;
         Groups.ColumnDefinitions[1].Width = stack ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Grid.SetColumn(Help, stack ? 0 : 1);
         Grid.SetRow(Help, stack ? 1 : 0);
         Help.Margin = new Thickness(0, stack ? 16 : 0, 0, 0);
-        Artwork.Visibility = stack ? Visibility.Collapsed : Visibility.Visible;
     }
 
     Task<ContentDialogResult> Show(string title, string text) => new ContentDialog {
