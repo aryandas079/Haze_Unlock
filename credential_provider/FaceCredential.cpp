@@ -23,7 +23,7 @@ static void LogMsg(const WCHAR* fmt, ...)
     StringCchVPrintfW(buf, ARRAYSIZE(buf), fmt, va);
     va_end(va);
 
-    FILE* f = _wfopen(L"C:\\Users\\Public\\WindowsHelloRefined.log", L"a, ccs=UTF-8");
+    FILE* f = _wfopen(L"C:\\Users\\Public\\HazeUnlock.log", L"a, ccs=UTF-8");
     if (f)
     {
         SYSTEMTIME st;
@@ -174,7 +174,7 @@ FaceCredential::FaceCredential() :
     StringCchCopyW(m_domain, ARRAYSIZE(m_domain), L"");
     StringCchCopyW(m_password, ARRAYSIZE(m_password), L"");
     StringCchCopyW(m_pin, ARRAYSIZE(m_pin), L"");
-    StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Windows Hello: Looking for you...");
+    StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Haze Unlock: Looking for you...");
     LogMsg(L"FaceCredential constructor called");
 }
 
@@ -860,7 +860,7 @@ static void SimulatePinInput(LPCWSTR pszPin, bool bIsCredUI)
 
 static void EnsureDaemonRunning()
 {
-    const WCHAR* pipeName = L"\\\\.\\pipe\\WindowsHelloRefinedPipe";
+    const WCHAR* pipeName = L"\\\\.\\pipe\\HazeUnlockPipe";
     if (WaitNamedPipeW(pipeName, 50))
     {
         LogMsg(L"EnsureDaemonRunning: face service pipe already active.");
@@ -941,7 +941,7 @@ void FaceCredential::DoVerification()
     GetCursorPos(&lastCursor);
     bool credUiFieldCleared = false;
 
-    const WCHAR* pipeName = L"\\\\.\\pipe\\WindowsHelloRefinedPipe";
+    const WCHAR* pipeName = L"\\\\.\\pipe\\HazeUnlockPipe";
 
     while (!m_bStopThread && !m_bVerified)
     {
@@ -1296,7 +1296,7 @@ HRESULT FaceCredential::CommandLinkClicked(DWORD dwFieldID)
     if (!m_bVerified)
     {
         EnterCriticalSection(&m_cs);
-        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Windows Hello: Looking for you...");
+        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Haze Unlock: Looking for you...");
         m_overlay.SetState(OVERLAY_SCANNING);
         LeaveCriticalSection(&m_cs);
         if (m_pEvents)

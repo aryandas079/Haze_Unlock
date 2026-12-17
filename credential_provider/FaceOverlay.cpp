@@ -21,7 +21,7 @@ static void LogOverlay(const WCHAR* fmt, ...)
     StringCchVPrintfW(buf, ARRAYSIZE(buf), fmt, va);
     va_end(va);
 
-    FILE* f = _wfopen(L"C:\\Users\\Public\\WindowsHelloRefined.log", L"a, ccs=UTF-8");
+    FILE* f = _wfopen(L"C:\\Users\\Public\\HazeUnlock.log", L"a, ccs=UTF-8");
     if (f)
     {
         SYSTEMTIME st;
@@ -491,7 +491,7 @@ void FaceOverlay::RunAnimation()
     LogOverlay(L"RunAnimation started (scenario=%d)", m_scenario);
 
     HINSTANCE hInst = g_hInst ? g_hInst : GetModuleHandleW(NULL);
-    const WCHAR* className = L"WindowsHelloNativeOverlay";
+    const WCHAR* className = L"HazeUnlockNativeOverlay";
 
     WNDCLASSEXW wc = {0};
     wc.cbSize = sizeof(wc);
@@ -612,7 +612,7 @@ void FaceOverlay::RunAnimation()
             hwndCreated = pCreateWindowInBand(
                 dwExStyle,
                 className,
-                L"Windows Hello Overlay",
+                L"Haze Unlock Overlay",
                 dwStyle,
                 posX, posY, winW, winH,
                 NULL, NULL, hInst, NULL,
@@ -631,7 +631,7 @@ void FaceOverlay::RunAnimation()
         hwndCreated = CreateWindowExW(
             dwExStyle,
             className,
-            L"Windows Hello Overlay",
+            L"Haze Unlock Overlay",
             dwStyle,
             posX, posY, winW, winH,
             bIsCredUI ? hwndSec : NULL, // ATTACH AS OWNED WINDOW OF CREDUI LOGIN PROMPT!

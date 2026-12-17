@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Windows Hello Refined are documented here.
+All notable changes to Haze Unlock are documented here.
 
 ## Unreleased
 

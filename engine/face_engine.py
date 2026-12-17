@@ -1,5 +1,5 @@
 """
-Windows Hello Refined - Advanced Face Recognition Engine
+Haze Unlock - Advanced Face Recognition Engine
 --------------------------------------------------------
 Multi-layer biometric pipeline combining:
   * OpenCV YuNet (face detection, alignment, 5-point keypoints)

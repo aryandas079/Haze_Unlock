@@ -4,7 +4,7 @@ import math
 import time
 import tkinter as tk
 
-class WindowsHelloVectorHUD:
+class HazeUnlockVectorHUD:
     def __init__(self, username="Aryan", on_close=None):
         self.username = username
         self.on_close = on_close
@@ -245,12 +245,12 @@ class WindowsHelloVectorHUD:
 
     def run_demo(self):
         """Simulates full Windows Hello unlock cycle."""
-        print("[*] Running smooth vector Windows Hello demonstration...")
+        print("[*] Running smooth vector Haze Unlock demonstration...")
         self.root.after(1600, lambda: self.set_state("recognizing"))
         self.root.after(2800, lambda: self.set_state("verified"))
         self.root.mainloop()
 
 if __name__ == "__main__":
     name = sys.argv[1] if len(sys.argv) > 1 else "Aryan"
-    hud = WindowsHelloVectorHUD(name)
+    hud = HazeUnlockVectorHUD(name)
     hud.run_demo()

@@ -1,4 +1,4 @@
-# Windows Hello Refined (Face ID on Any Camera)
+# Haze Unlock (Face ID on Any Camera)
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-0078D6?logo=windows)](https://microsoft.com)
 [![Language](https://img.shields.io/badge/Language-C%2B%2B17%20%7C%20Python%203.10%2B-00599C?logo=c%2B%2B)](https://python.org)
@@ -6,7 +6,7 @@
 [![Security](https://img.shields.io/badge/Security-Windows%20DPAPI%20Encrypted-success)](#security--privacy)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-**Windows Hello Refined** adds camera based face verification to Windows sign-in using a standard RGB laptop or USB webcam. Recognition and liveness checks run locally; actual unlock time depends on camera startup, lighting, and Windows sign-in behavior.
+**Haze Unlock** adds camera based face verification to Windows sign-in using a standard RGB laptop or USB webcam. Recognition and liveness checks run locally; actual unlock time depends on camera startup, lighting, and Windows sign-in behavior.
 
 Created by **Aryan Das**  
 - GitHub: [@aryandas079](https://github.com/aryandas079) (https://github.com/aryandas079)  
@@ -29,7 +29,7 @@ The project combines low-level Windows operating system internals with modern de
 | **Visual Animation and HUD** | **Win32 Layered Windows**, **GDI+**, `BITMAPV5HEADER` | Transparent overlay in the lock-screen clock area, featuring gaze tracking, a 900-degree spin, wink, bold Segoe UI welcome text, and drop shadows. |
 | **Audio Feedback Engine** | **Win32 WaveOut**, **Direct Audio Routing**, `sound_config.py` | Plays selectable feedback chimes (Windows Hello chime, Windows Unlock, Chimes, Ding, Tada, or custom WAV) through system speakers with a silent option. |
 | **Biometric and Credential Vault**| **Windows DPAPI** (`CryptProtectData` / `CryptUnprotectData`) | Local encryption tied to the Windows account context; this is not a hardware-backed biometric credential. |
-| **Inter-Process Communication** | **Win32 Named Pipes** (`\\.\pipe\WindowsHelloRefinedPipe`) | IPC between the credential provider and background vision daemon. |
+| **Inter-Process Communication** | **Win32 Named Pipes** (`\\.\pipe\HazeUnlockPipe`) | IPC between the credential provider and background vision daemon. |
 | **Automated Unlock Engine** | **Win32 `SendInput`** (`KEYEVENTF_UNICODE`) | Attempts to enter the saved Windows sign-in PIN into the active sign-in field after face verification. Windows remains responsible for authenticating it. |
 | **Presence & User Activity** | **Win32 `GetLastInputInfo`**, **DirectShow camera polling** | Automatically locks the workstation on prolonged face absence while preventing premature lockouts during active typing and mouse movement. |
 | **Tooling and Compilers** | **MSVC x64** (`cl.exe`, `link.exe`), **Python 3.10+ Virtual Environment** | Visual Studio 2022/2026 C++ toolchain and Windows SDK (`user32`, `gdiplus`, `credui`, `secur32`, `wtsapi32`, `winmm`). |
@@ -66,8 +66,8 @@ The entire setup is unified into a single script:
 
 ### 1. Download or Clone the Repository
 ```powershell
-git clone https://github.com/aryandas079/Windows-Hello-Refined.git
-cd "Windows Hello Refined"
+git clone https://github.com/aryandas079/Windows-Hello-Refined.git "Haze Unlock"
+cd "Haze Unlock"
 ```
 
 ### 2. Run First-Time Setup or the All-in-One Installer
@@ -90,7 +90,7 @@ The installer automatically guides you through the full onboarding:
 5. **Auto-Lock Timeout Configuration**: Prompts you to pick your preferred absence auto-lock duration (30s, 1m, 2m, 5m, 10m, 30m, 1hr, or Never).
 6. **Unlock Sound Preference**: Allows selecting an unlock feedback chime (with audio previews) or choosing silent mode.
 7. **Credential Provider Registration**: Registers `FaceCredentialProvider.dll` with Windows LogonUI (`regsvr32`).
-8. **Startup Tasks**: Registers `WindowsHelloRefinedDaemon` at system startup and a separate presence watcher at user logon.
+8. **Startup Tasks**: Registers `HazeUnlockDaemon` at system startup and a separate presence watcher at user logon.
 9. **Service Startup**: Launches the background daemon immediately so you are ready to use it without rebooting.
 
 ### 3. Test It
@@ -100,7 +100,7 @@ Press <kbd>Win</kbd> + <kbd>L</kbd> to lock your screen. Look at your camera. Ke
 
 ## Complete Removal: One-Click Uninstaller
 
-To completely remove Windows Hello Refined from your device:
+To completely remove Haze Unlock from your device:
 
 Double-click `uninstall.bat` (or run in an elevated command prompt):
 ```cmd
@@ -136,7 +136,7 @@ Options:
   7. Unregister Credential Provider
   8. Run All-in-One Installer (install.bat)
   9. Run All-in-One Uninstaller (uninstall.bat)
- 10. Preview Transparent Windows Hello HTML/SVG Animation
+ 10. Preview Transparent Haze Unlock HTML/SVG Animation
  11. Set Face-Absence Auto-Lock Timeout
   0. Exit
 ```
@@ -188,7 +188,7 @@ Contributions are welcome. We are actively seeking input from the computer visio
 ## Directory Structure
 
 ```
-Windows Hello Refined/
+Haze Unlock/
 ├── assets/                  # High-DPI icons & audio assets
 │   ├── hello_normal.png     # Official Windows Hello face icon
 │   ├── hello_wink.png       # Happy winking face icon
@@ -233,11 +233,11 @@ Windows Hello Refined/
 ### Real-Time Logs
 Windows Credential Provider actions are logged directly to:
 ```
-C:\Users\Public\WindowsHelloRefined.log
+C:\Users\Public\HazeUnlock.log
 ```
 To view live logs in PowerShell:
 ```powershell
-Get-Content -Path "C:\Users\Public\WindowsHelloRefined.log" -Wait -Tail 30
+Get-Content -Path "C:\Users\Public\HazeUnlock.log" -Wait -Tail 30
 ```
 
 ---

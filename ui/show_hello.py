@@ -29,7 +29,7 @@ def show_transparent_hello(username="Aryan"):
     file_url = "file:///" + HTML_FILE.replace("\\", "/")
 
     window = webview.create_window(
-        title="Windows Hello",
+        title="Haze Unlock",
         url=file_url,
         width=win_w,
         height=win_h,

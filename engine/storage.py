@@ -1,5 +1,6 @@
 import os
 import pickle
+import tempfile
 import win32crypt
 
 PROFILE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
@@ -23,14 +24,20 @@ def save_profile(username, embeddings):
     raw_data = pickle.dumps(payload)
     encrypted_blob = win32crypt.CryptProtectData(
         raw_data,
-        "WindowsHelloRefinedBiometrics",
+        "HazeUnlockBiometrics",
         None,
         None,
         None,
         CRYPTPROTECT_LOCAL_MACHINE
     )
-    with open(PROFILE_FILE, "wb") as f:
-        f.write(encrypted_blob)
+    # A cancelled desktop capture must never truncate the enrolled profile.
+    with tempfile.NamedTemporaryFile(dir=PROFILE_DIR, suffix=".enc", delete=False) as pending:
+        pending.write(encrypted_blob)
+    try:
+        os.replace(pending.name, PROFILE_FILE)
+    finally:
+        if os.path.exists(pending.name):
+            os.unlink(pending.name)
     return PROFILE_FILE
 
 def load_profile():
@@ -75,7 +82,7 @@ def save_credentials(username, password=None, domain=None, pin=None):
     raw_data = pickle.dumps(payload)
     encrypted_blob = win32crypt.CryptProtectData(
         raw_data,
-        "WindowsHelloRefinedCredentials",
+        "HazeUnlockCredentials",
         None,
         None,
         None,
