@@ -10,6 +10,7 @@ os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
 
 import time
 import json
+import subprocess
 import threading
 import win32pipe
 import win32file

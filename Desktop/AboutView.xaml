@@ -5,15 +5,15 @@
         <Style x:Key="Row" TargetType="Button">
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="Padding" Value="10,12"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="0,14,6,14"/>
+            <Setter Property="CornerRadius" Value="4"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
         </Style>
         <Style x:Key="Badge" TargetType="Border">
             <Setter Property="Width" Value="36"/>
             <Setter Property="Height" Value="36"/>
-            <Setter Property="Background" Value="#0D000000"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="CornerRadius" Value="10"/>
         </Style>
         <Style x:Key="Detail" TargetType="TextBlock">
@@ -23,30 +23,24 @@
         </Style>
     </UserControl.Resources>
     <StackPanel Spacing="18" SizeChanged="LayoutChanged">
-        <Grid Background="#122321" CornerRadius="18" Padding="26,20" ColumnDefinitions="*,Auto" ColumnSpacing="16">
-            <StackPanel Spacing="6" VerticalAlignment="Center">
-                <Border Background="#20FFFFFF" CornerRadius="12" Padding="10,3" HorizontalAlignment="Left">
-                    <TextBlock x:Name="AboutVersionText" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
-                </Border>
-                <TextBlock Text="Haze Unlock" FontSize="27" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap"/>
-                <TextBlock Text="Face sign-in and walk-away locking on this PC." Foreground="#DCE9E5" TextWrapping="Wrap"/>
-                <Button Margin="0,10,0,0" Background="White" Foreground="Black" CornerRadius="9" Padding="14,8"
-                        Click="OpenExternalUrl_Click" Tag="https://github.com/aryandas079/Windows-Hello-Refined">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE734;" FontSize="15"/>
-                        <TextBlock Text="Star on GitHub" FontWeight="SemiBold"/>
-                    </StackPanel>
-                </Button>
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="20" Padding="0,6,0,24"
+              BorderThickness="0,0,0,1" BorderBrush="#19000000">
+            <Image x:Name="Mark" Width="68" Height="68"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                <TextBlock Text="Haze Unlock" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock x:Name="AboutVersionText" Style="{StaticResource Detail}"/>
+                <TextBlock Text="Face sign-in and walk-away locking for Windows" TextWrapping="Wrap"/>
             </StackPanel>
-            <Grid x:Name="Artwork" Grid.Column="1" Width="180" Height="160">
-                <Ellipse x:Name="Halo" Width="160" Height="160" Stroke="#30FFFFFF" StrokeThickness="1"/>
-                <Ellipse Width="124" Height="124" Fill="#16FFFFFF" Stroke="#38FFFFFF"/>
-                <Image x:Name="Mark" Width="84" Height="84"/>
-            </Grid>
+            <Button Grid.Column="2" Click="OpenExternalUrl_Click" Tag="https://github.com/aryandas079/Haze_Unlock">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE734;" FontSize="14"/>
+                    <TextBlock Text="Star on GitHub"/>
+                </StackPanel>
+            </Button>
         </Grid>
         <Grid x:Name="Groups" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16">
-        <StackPanel  Spacing="10" Background="White" CornerRadius="16" Padding="10,16,10,10">
-            <TextBlock Text="Developed by Aryan Das" FontSize="21" Margin="12,0" TextWrapping="Wrap" FontWeight="SemiBold"/>
+        <StackPanel  Spacing="10" Padding="0,8,0,0">
+            <TextBlock Text="Developed by Aryan Das" FontSize="18" Margin="0,0" TextWrapping="Wrap" FontWeight="SemiBold"/>
             <StackPanel Spacing="4">
                 <Button Style="{StaticResource Row}" Click="OpenExternalUrl_Click" Tag="https://www.linkedin.com/in/iam-aryandas" AutomationProperties.Name="LinkedIn">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
@@ -80,8 +74,8 @@
                 </Button>
             </StackPanel>
         </StackPanel>
-        <StackPanel x:Name="Help" Grid.Column="1" Spacing="10" Background="White" CornerRadius="16" Padding="10,16,10,10">
-            <TextBlock Text="Help and resources" Margin="12,0" FontSize="21" TextWrapping="Wrap" FontWeight="SemiBold"/>
+        <StackPanel x:Name="Help" Grid.Column="1" Spacing="10" Padding="0,8,0,0">
+            <TextBlock Text="Help and resources" Margin="0,0" FontSize="18" TextWrapping="Wrap" FontWeight="SemiBold"/>
             <StackPanel Spacing="4">
                 <Button Style="{StaticResource Row}" Click="Privacy_Click"  AutomationProperties.Name="Privacy and security">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
@@ -118,5 +112,6 @@
         </Grid>
     </StackPanel>
 </UserControl>
+
 
 

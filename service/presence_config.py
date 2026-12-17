@@ -29,9 +29,19 @@ def load_timeout():
 
 
 def save_timeout(seconds):
+    # Keep the other settings in the same file (for example the unlock sound).
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+    data = {}
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["timeout_seconds"] = seconds
     with open(CONFIG_FILE, "w", encoding="utf-8") as handle:
-        json.dump({"timeout_seconds": seconds}, handle, indent=2)
+        json.dump(data, handle, indent=2)
 
 
 def max_missed_checks(seconds):

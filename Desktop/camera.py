@@ -140,6 +140,9 @@ def run(mode, index):
 
 if __name__ == "__main__":
     try:
+        # Optional third argument: the folder the app opens, so photos land where "Open folder" points.
+        if len(sys.argv) > 3:
+            PHOTO_DIR = Path(sys.argv[3])
         with contextlib.redirect_stdout(sys.stderr):
             run(sys.argv[1], int(sys.argv[2]))
     except Exception as error:

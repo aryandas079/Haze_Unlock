@@ -18,33 +18,25 @@ public sealed partial class MainWindow
         profile = Label("Checking…"); credentials = Label("Checking…");
         checks.Clear();
         nextPage = 1;
-        verdict = Label("Checking face sign-in",24,true);
+        verdict = Label("Checking face sign-in",20,true);
         verdictNote = Label("Checking this PC…");
-        verdictNote.Opacity = .84;
-        readiness = Label("Face sign-in",12,true);
-        verdict.Foreground = verdictNote.Foreground = readiness.Foreground = Palette.PaperBrush();
-        var tag = new Border { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(36,255,255,255)),
-            CornerRadius = new CornerRadius(14), HorizontalAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(10,4,10,4), Child = readiness };
-        nextAction = ButtonFor("Face setup", () => Navigate(nextPage));
-        nextAction.Background = Palette.PaperBrush();
-        nextAction.Margin = new Thickness(0,8,0,0);
-        var intro = Stack(tag,verdict,verdictNote,nextAction);
-        intro.VerticalAlignment = VerticalAlignment.Center;
-        var hero = new Grid { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255,18,35,33)),
-            CornerRadius = new CornerRadius(18), Padding = new Thickness(24,16,24,16) };
-        hero.ColumnDefinitions.Add(new ColumnDefinition());
-        hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var art = new Grid { Width = 174, Height = 148 };
-        foreach (int d in new[] { 148,114 })
-            art.Children.Add(new Border { Width = d, Height = d, CornerRadius = new CornerRadius(d / 2),
-                Background = Tint(76), BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(48,255,255,255)) });
-        art.Children.Add(Logo(76));
-        Grid.SetColumn(art,1);
-        hero.Children.Add(art);
-        hero.Children.Add(intro);
-        body.Children.Add(hero);
+        verdictNote.Opacity = .74;
+        readiness = Label("Face sign-in",13);
+        readiness.Opacity = .7;
+        nextAction = ButtonFor("Face setup", () => Navigate(nextPage), true);
+        nextAction.VerticalAlignment = VerticalAlignment.Center;
+        var summary = new Grid { ColumnSpacing = 18, Padding = new Thickness(0,4,0,4),
+            BorderThickness = new Thickness(0), BorderBrush = Palette.SurfaceBrush() };
+        summary.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        summary.ColumnDefinitions.Add(new ColumnDefinition());
+        summary.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        summary.Children.Add(Logo(56));
+        var info = Stack(verdict,verdictNote);
+        Grid.SetColumn(info,1);
+        summary.Children.Add(info);
+        Grid.SetColumn(nextAction,2);
+        summary.Children.Add(nextAction);
+        body.Children.Add(summary);
 
         static Grid Heading(string title)
         {
@@ -52,7 +44,7 @@ public sealed partial class MainWindow
             header.Children.Add(Label(title,17,true));
             return header;
         }
-        var heading = Heading("System checks");
+        var heading = Heading("Sign-in status");
         var refresh = ButtonFor("Refresh",Refresh);
         refresh.HorizontalAlignment = HorizontalAlignment.Right;
         refresh.Content = Actions(Icon("\uE72C",14),Label("Refresh",13));
@@ -62,7 +54,7 @@ public sealed partial class MainWindow
         var rows = new StackPanel();
         void Check(string glyph, string title, TextBlock value)
         {
-            var row = new Grid { Padding = new Thickness(0,9,0,9), ColumnSpacing = 12 };
+            var row = new Grid { Padding = new Thickness(0,11,0,11), ColumnSpacing = 12 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -85,8 +77,10 @@ public sealed partial class MainWindow
         Check("\uE8D7","Credential provider",provider);
         Check("\uE7BA","Walk-away guard",guard);
 
+        rows.Children.Add(readiness);
+        readiness.Margin = new Thickness(0,12,0,0);
         var shortcuts = new StackPanel { Spacing = 4 };
-        shortcuts.Children.Add(Heading("Quick actions"));
+        shortcuts.Children.Add(Heading("Shortcuts"));
         void Shortcut(int page,string title,string detail)
         {
             var button = ButtonFor(title, () => Navigate(page));
@@ -94,8 +88,7 @@ public sealed partial class MainWindow
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.ColumnDefinitions.Add(new ColumnDefinition());
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            content.Children.Add(new Border { Child = Icon(glyphs[page],17), Width = 36, Height = 36,
-                CornerRadius = new CornerRadius(11), Background = Tint(36) });
+            content.Children.Add(ToolIcon(glyphs[page]));
             var note = Label(detail,13);
             note.Opacity = .7;
             var text = Stack(Label(title,14,true),note);
@@ -106,24 +99,23 @@ public sealed partial class MainWindow
             Grid.SetColumn(arrow,2);
             content.Children.Add(arrow);
             button.Content = content;
-            button.Padding = new Thickness(0,8,0,8);
+            button.Padding = new Thickness(6,13,6,13);
             button.Background = Palette.ClearBrush();
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,title);
+            if (shortcuts.Children.Count > 1) shortcuts.Children.Add(new Border { Height = 1, Background = Palette.SurfaceBrush() });
             shortcuts.Children.Add(button);
         }
         Shortcut(2,"Open camera","Preview and test your face");
         Shortcut(1,"Face setup","Manage your profile and PIN");
         Shortcut(3,"Settings","Lock delay and unlock sound");
-        static Border Card(UIElement content) => new() { Child = content, Background = Palette.PaperBrush(),
-            CornerRadius = new CornerRadius(16), Padding = new Thickness(16,12,16,12) };
-        var panels = new Grid { Margin = new Thickness(0,16,0,0), ColumnSpacing = 16 };
+        var panels = new Grid { Margin = new Thickness(0,20,0,0), ColumnSpacing = 18 };
         panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.24,GridUnitType.Star) });
         panels.ColumnDefinitions.Add(new ColumnDefinition());
         var statusPanel = Stack(heading,rows);
         statusPanel.Spacing = 0;
-        panels.Children.Add(Card(statusPanel));
-        var quick = Card(shortcuts);
+        panels.Children.Add(SectionFrame(statusPanel));
+        var quick = SectionFrame(shortcuts);
         Grid.SetColumn(quick,1);
         panels.Children.Add(quick);
         body.Children.Add(panels);
@@ -150,7 +142,7 @@ public sealed partial class MainWindow
             readiness.Text = $"{count} of 4 sign-in checks passed";
             nextPage = ready ? 2 : profile.Text != "Saved" || credentials.Text != "Saved" || daemon.Text == "Needs enrollment" ? 1 : 3;
             nextAction.Content = nextPage switch { 2 => "Open camera", 1 => "Continue setup", _ => "Open settings" };
-            verdict.Text = ready ? "Face sign-in is ready" : "Finish setting up face sign-in";
+            verdict.Text = ready ? "Face sign-in is ready" : "Face sign-in needs setup";
             verdictNote.Text = ready ? "Your profile and sign-in service are ready." :
                 profile.Text != "Saved" ? "Start by creating a face profile on this PC." :
                 credentials.Text != "Saved" ? "Save your sign-in credential in Setup." :

@@ -10,22 +10,12 @@ public sealed partial class MainWindow
     void BuildCameraStudio(Grid surface, TextBlock message, NumberBox number, Button start,
         Button stop, Button photo, Button test)
     {
-        static Border Card(UIElement child, int padding = 16) => new()
-        {
-            Background = Palette.PaperBrush(), CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(padding), Child = child
-        };
         static TextBlock Note(string text)
         {
             var note = Label(text, 13);
             note.Opacity = .68;
             return note;
         }
-        static Border Badge(string glyph) => new()
-        {
-            Width = 36, Height = 36, CornerRadius = new CornerRadius(11),
-            Background = Tint(36), Child = Icon(glyph, 18)
-        };
         static Grid Columns(UIElement left, FrameworkElement right, GridLength width)
         {
             var grid = new Grid { ColumnSpacing = 16 };
@@ -42,24 +32,26 @@ public sealed partial class MainWindow
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,title);
         }
 
-        surface.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255,18,35,33));
-        surface.CornerRadius = new CornerRadius(14);
-        surface.SizeChanged += (_, e) =>
+        surface.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255,28,30,34));
+        surface.CornerRadius = new CornerRadius(8,8,0,0);
+        void FitCamera()
         {
-            if (e.NewSize.Width > 0) surface.Height = Math.Round(e.NewSize.Width * 9 / 16);
-        };
+            if (surface.ActualWidth <= 0) return;
+            var natural = Math.Round(surface.ActualWidth * 9 / 16);
+            surface.Height = Math.Clamp(scroll.ActualHeight - 250, 240, Math.Max(240, natural));
+        }
+        resizePreview = FitCamera;
+        surface.SizeChanged += (_,_) => FitCamera();
         var cameraIcon = Icon(glyphs[2],32);
         cameraIcon.Foreground = Palette.PaperBrush();
-        var halo = new Border { Width = 84, Height = 84, CornerRadius = new CornerRadius(42),
-            Background = Tint(100), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(52,255,255,255)),
-            BorderThickness = new Thickness(1), Child = cameraIcon };
-        var idleTitle = Label("Camera is off",18,true);
+        cameraIcon.Opacity = .7;
+        var idleTitle = Label("Camera is off",15);
         idleTitle.Foreground = Palette.PaperBrush();
         idleTitle.TextAlignment = TextAlignment.Center;
-        var empty = Stack(halo,idleTitle);
+        var empty = Stack(cameraIcon,idleTitle);
         empty.Spacing = 14;
         empty.VerticalAlignment = VerticalAlignment.Center;
-        surface.Children.Insert(0,empty);
+        surface.Children.Insert(0,Viewfinder(empty));
 
         ActionLabel(start,"\uE714","Start camera");
         ActionLabel(stop,"\uE71A","Stop");
@@ -77,7 +69,7 @@ public sealed partial class MainWindow
         }
         number.IsEnabledChanged += (_,_) => State();
         State();
-        message.Text = "Start the camera to preview and take photos.";
+        message.Text = "Ready for preview";
         message.TextAlignment = TextAlignment.Left;
         message.FontSize = 13;
         var status = new Grid { ColumnSpacing = 9 };
@@ -88,40 +80,43 @@ public sealed partial class MainWindow
         status.Children.Add(message);
         var buttons = Actions(start,photo,stop);
         buttons.HorizontalAlignment = HorizontalAlignment.Center;
-        var toolbar = Stack(status,buttons);
-        toolbar.Spacing = 12;
-        toolbar.Margin = new Thickness(6,6,6,4);
-        var preview = Card(Stack(surface,toolbar),10);
+        var toolbar = PreviewStrip(status,buttons);
+        var preview = SectionFrame(Stack(surface,toolbar),0);
+        preview.VerticalAlignment = VerticalAlignment.Top;
 
         number.Width = double.NaN;
         number.HorizontalAlignment = HorizontalAlignment.Stretch;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(number,"Camera index");
-        var source = Stack(Actions(Badge("\uE714"),Label("Camera source",16,true)),
+        var source = Stack(Actions(ToolIcon("\uE714"),Label("Camera source",16,true)),
             Label("Camera index",14,true),number,Note("Use 0 for the default camera."));
-        source.Spacing = 10;
+        source.Spacing = 8;
         test.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var verify = Stack(Actions(Badge("\uE77B"),Label("Face test",16,true)),
-            Note("Check your face against the saved profile without locking Windows."),test);
-        verify.Spacing = 14;
-        var side = Stack(Card(source),Card(verify));
+        var verify = Stack(Actions(ToolIcon("\uE77B"),Label("Face test",16,true)),
+            Note("Check your saved profile without locking Windows."),test);
+        verify.Spacing = 10;
+        var side = Stack(source,new Border { Height = 1, Background = Hairline() },verify);
         side.Spacing = 14;
-        var stage = Columns(preview,side,new GridLength(238));
+        var tools = SectionFrame(side,16);
+        tools.VerticalAlignment = VerticalAlignment.Top;
+        var stage = Columns(preview,tools,new GridLength(238));
         stage.SizeChanged += (_,e) => stage.ColumnDefinitions[1].Width =
-            new GridLength(Math.Clamp(Math.Round(e.NewSize.Width * .32),222,296));
+            new GridLength(Math.Clamp(Math.Round(e.NewSize.Width * .28),236,420));
         body.Children.Add(stage);
 
         Button Shortcut(string glyph, string title, string note, Button button)
         {
             var text = Stack(Label(title,14,true),Note(note));
             text.Spacing = 2;
-            var content = Columns(Badge(glyph),text,new GridLength(1,GridUnitType.Star));
+            var content = Columns(ToolIcon(glyph),text,new GridLength(1,GridUnitType.Star));
             content.ColumnDefinitions[0].Width = GridLength.Auto;
             content.ColumnSpacing = 12;
             button.Content = Columns(content,Icon("\uE8A7",13),GridLength.Auto);
-            button.Background = Palette.PaperBrush();
+            button.Background = Palette.ClearBrush();
+            button.BorderThickness = new Thickness(1);
+            button.BorderBrush = Hairline();
             button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.CornerRadius = new CornerRadius(14);
-            button.Padding = new Thickness(16,14,16,14);
+            button.CornerRadius = new CornerRadius(6);
+            button.Padding = new Thickness(14,12,14,12);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,title);
             return button;
         }
