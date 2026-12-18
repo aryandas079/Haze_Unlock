@@ -3,4 +3,4 @@ numpy>=2.5.5
 pywin32>=306
 mediapipe>=0.10.0
 pywebview>=6.2.1
-onnxruntime>=1.17.0
+onnxruntime>=1.32.0
