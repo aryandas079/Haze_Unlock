@@ -2,10 +2,11 @@
 
 All notable changes to Haze Unlock are documented here.
 
-## 1.0.2
+## 1.0.3
 
 ### Fixed
 - Walk-away lock: a single face detection no longer restarts the countdown. A face has to be seen in two of the last three checks, so a stray detection in an empty or dim room cannot keep the PC unlocked. Keyboard or mouse use still restarts it. The watcher's startup line shows the configured check interval.
+- Walk-away lock: the watcher now rests while Windows is locked. It used to miss the lock, keep using the camera on the lock screen (where the sign-in face check needs it) and lock again every 2 minutes.
 
 ## 2.0.0 (HazePAD), unreleased
 

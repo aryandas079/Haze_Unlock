@@ -17,6 +17,7 @@ if BASE_DIR not in sys.path:
 
 from engine.face_engine import FaceEngine
 from service.absence import AbsenceTracker
+from service.face_service import session_locked
 from service.presence_config import camera_index, desktop_camera_active, check_interval, label, load_timeout
 
 LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
@@ -76,6 +77,13 @@ def is_locked():
         return bool(ok and name.value.lower() == "winlogon")
     finally:
         user32.CloseDesktop(desktop)
+
+
+def screen_locked():
+    """True while Windows is locked. The input desktop's name often still reads "Default" on the lock
+    screen, so the session state is asked too. Without it the watcher kept opening the camera every
+    second on the lock screen, where the sign-in face check needs it, and locked again every 2 minutes."""
+    return is_locked() or session_locked()
 
 
 def lock_workstation():
@@ -181,7 +189,7 @@ def run():
                 if timeout is None or desktop_camera_active():
                     tracker.stop()
                     continue
-                if is_locked():
+                if screen_locked():
                     tracker.stop()
                     continue
 

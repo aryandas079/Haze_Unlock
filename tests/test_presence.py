@@ -78,3 +78,18 @@ def test_watcher_logs_a_lone_face_and_keeps_counting(logged):
     assert not presence_service.record_check(tracker, 1.6, True, False, 120)
     assert "Face seen once" in logged.call_args.args[0] and "absence duration: 1.6s" in logged.call_args.args[0]
     assert tracker.counting
+
+
+@pytest.mark.parametrize("desktop,session", [(True, False), (False, True), (True, True)])
+def test_watcher_rests_whenever_windows_is_locked(desktop, session):
+    # 19 Dec log: after a walk-away lock the desktop name still read "Default", so the watcher kept
+    # using the camera on the lock screen and locked again every 2 minutes. The session state catches it.
+    with mock.patch.object(presence_service, "is_locked", return_value=desktop), \
+            mock.patch.object(presence_service, "session_locked", return_value=session):
+        assert presence_service.screen_locked()
+
+
+def test_watcher_runs_while_unlocked():
+    with mock.patch.object(presence_service, "is_locked", return_value=False), \
+            mock.patch.object(presence_service, "session_locked", return_value=False):
+        assert not presence_service.screen_locked()
