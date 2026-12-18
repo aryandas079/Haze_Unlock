@@ -73,7 +73,7 @@ Use **Camera → Test face** to run the same verification the lock screen uses, 
 
 Upgrading from 1.x? Read [docs/MIGRATION.md](docs/MIGRATION.md) first: the sign-in provider must be rebuilt, and setting up your face again is recommended.
 
-**Settings → Advanced** offers separate controls for the sign-in provider and background services. **Deregister** keeps the profile and services. **Uninstall** removes Windows integration and startup while keeping the app and enrollment. **Setup → Set up from the beginning** checks components before erasing the saved Haze credentials, face profile and preferences. After cleanup, choose **Start camera** in the first step or **Later** to come back. Photos and the Windows PIN are unchanged.
+**Settings → Advanced** offers separate controls for the sign-in provider and background services. **Deregister** keeps the profile and services. **Uninstall** removes Windows integration, startup, the saved face, PIN and Haze settings while keeping the app. **Setup → Set up from the beginning** checks components before erasing the saved Haze credentials, face profile and preferences. After cleanup, choose **Start camera** in the first step or **Later** to come back. Photos and the Windows PIN are unchanged.
 
 ## Legacy batch installation
 
