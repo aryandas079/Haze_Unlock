@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine.antispoof.camera_integrity import CameraTrust  # noqa: E402
 from engine.decision_engine import Decision, State  # noqa: E402
+from engine.hazepad_config import HazePadConfig  # noqa: E402
 from service import face_service, secure_ipc  # noqa: E402
 from service.camera_manager import CameraBusy, Frame  # noqa: E402
 
@@ -161,6 +162,7 @@ def daemon():
     with mock.patch.object(face_service, "load_profile", return_value=dict(PROFILE)), \
             mock.patch.object(face_service, "load_credentials", return_value=creds), \
             mock.patch.object(face_service, "load_timeout", return_value=None), \
+            mock.patch.object(face_service, "load_config", side_effect=HazePadConfig), \
             mock.patch.object(face_service, "VerificationRun", ScriptedRun):
         d = face_service.FaceDaemon(0, engine=FakeEngine(), start_threads=False, sid=USER,
                                     locked_check=lambda: True)
