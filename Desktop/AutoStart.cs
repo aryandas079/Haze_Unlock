@@ -50,7 +50,7 @@ internal static class AutoStart
 
     public static void Set(bool enable)
     {
-        if (enable && !File.Exists(ServiceExe)) throw new FileNotFoundException("Run the installer to prepare Python first.");
+        if (enable && !File.Exists(ServiceExe)) throw new FileNotFoundException("Haze's Python components are not installed. Choose Set up from the beginning in Setup first.");
         try
         {
             var folder = Folder();
