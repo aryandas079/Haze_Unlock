@@ -274,7 +274,34 @@ public sealed partial class MainWindow
         var faceText = Muted("Checking…", 12);
         var guardDot = StatusDot();
         var guardText = Muted("Checking…", 12);
+        // Open on startup: Task Scheduler starts the face service and the app the moment you sign in.
+        var openOnStartup = new ToggleSwitch { IsOn = AutoStart.Enabled(), OnContent = "On", OffContent = "Off" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openOnStartup, "Open on startup");
+        bool startupReverting = false;
+        openOnStartup.Toggled += async (_, _) =>
+        {
+            if (startupReverting) return;
+            bool want = openOnStartup.IsOn;
+            openOnStartup.IsEnabled = false;
+            try
+            {
+                await Task.Run(() => AutoStart.Set(want));
+                FlashSaved();
+                Notify(want ? "Haze now starts as soon as you sign in." :
+                    "Haze no longer starts when you sign in. Face unlock needs the face service running.");
+            }
+            catch (Exception ex)
+            {
+                startupReverting = true;
+                openOnStartup.IsOn = !want;
+                startupReverting = false;
+                Notify("Could not change startup: " + ex.Message, true);
+            }
+            finally { openOnStartup.IsEnabled = true; }
+        };
+
         var servicesSection = SettingsSection("SERVICES",
+            SettingsRow("Open on startup", Muted("Starts Haze the moment you sign in, so face unlock is ready within seconds after a restart. The app opens minimized in the taskbar."), openOnStartup),
             SettingsRow("Face service", faceText,
                 ButtonFor("Restart face service", () => Manage("Restarting the face service…", RestartService)), faceDot),
             SettingsRow("Walk-away guard", guardText,
