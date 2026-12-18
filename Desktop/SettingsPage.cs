@@ -307,6 +307,7 @@ public sealed partial class MainWindow
         column.Children.Add(appearanceSection);
         column.Children.Add(windowsSection);
         column.Children.Add(servicesSection);
+        column.Children.Add(SecuritySection());
         column.Children.Add(advanced);
         body.Children.Add(column);
     }

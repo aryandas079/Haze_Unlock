@@ -1,6 +1,7 @@
 #define SECURITY_WIN32
 #include "FaceCredential.h"
 #include "FaceCredentialProvider.h"
+#include "SecureIpc.h"
 #include <security.h>
 #include <wincred.h>
 #include <shlwapi.h>
@@ -174,7 +175,7 @@ FaceCredential::FaceCredential() :
     StringCchCopyW(m_domain, ARRAYSIZE(m_domain), L"");
     StringCchCopyW(m_password, ARRAYSIZE(m_password), L"");
     StringCchCopyW(m_pin, ARRAYSIZE(m_pin), L"");
-    StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Haze Unlock: Looking for you...");
+    StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Scanning face");
     LogMsg(L"FaceCredential constructor called");
 }
 
@@ -206,16 +207,21 @@ void FaceCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, FaceCre
 {
     m_cpus = cpus;
     m_pProvider = pProvider;
-    if (pszUserSid)
-    {
-        SHStrDupW(pszUserSid, &m_pszUserSid);
-        LogMsg(L"Initialize: user SID provided = %s", pszUserSid);
-    }
-    else
+    // Unlock: the account is the one that owns the locked console session, not merely the first
+    // tile in the user array. Other screens fall back to the tile LogonUI gave us.
+    if (cpus == CPUS_UNLOCK_WORKSTATION || cpus == CPUS_CREDUI)
     {
         m_pszUserSid = QueryActiveSessionUserSid();
-        LogMsg(L"Initialize: queried active session SID = %s", m_pszUserSid ? m_pszUserSid : L"NULL");
     }
+    if (!m_pszUserSid && pszUserSid)
+    {
+        SHStrDupW(pszUserSid, &m_pszUserSid);
+    }
+    if (!m_pszUserSid)
+    {
+        m_pszUserSid = QueryActiveSessionUserSid();
+    }
+    LogMsg(L"Initialize: scenario=%d, user SID %s", cpus, m_pszUserSid ? L"resolved" : L"unavailable");
 
     LogMsg(L"Initialize: starting Windows Hello verification and animation from the very beginning!");
     StartVerification();
@@ -594,22 +600,6 @@ static HBITMAP LoadAssetBitmap(LPCWSTR filename)
     return NULL;
 }
 
-static void ExtractJsonString(const char* json, const char* key, WCHAR* outBuf, DWORD maxChars)
-{
-    char searchKey[128];
-    StringCchPrintfA(searchKey, ARRAYSIZE(searchKey), "\"%s\": \"", key);
-    const char* p = strstr(json, searchKey);
-    if (!p) return;
-    p += strlen(searchKey);
-    char val[256] = {0};
-    int i = 0;
-    while (*p && *p != '\"' && i < 255)
-    {
-        val[i++] = *p++;
-    }
-    MultiByteToWideChar(CP_UTF8, 0, val, -1, outBuf, maxChars);
-}
-
 static void FastSendKey(WORD vk, bool bExtended)
 {
     BYTE scan = (BYTE)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
@@ -858,317 +848,340 @@ static void SimulatePinInput(LPCWSTR pszPin, bool bIsCredUI)
     }
 }
 
-static void EnsureDaemonRunning()
+static const WCHAR* kPipeName = L"\\\\.\\pipe\\HazeUnlockPipe";
+
+// The face service runs per user (started at sign-in by the Haze Unlock app). LogonUI never
+// launches it: starting a Python interpreter as SYSTEM from a user-writable folder would let
+// any local user run code as SYSTEM.
+static bool FaceServiceAvailable(DWORD waitMs)
 {
-    const WCHAR* pipeName = L"\\\\.\\pipe\\HazeUnlockPipe";
-    if (WaitNamedPipeW(pipeName, 50))
+    return WaitNamedPipeW(kPipeName, waitMs) != FALSE;
+}
+
+static const char* ScenarioName(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus)
+{
+    if (cpus == CPUS_CREDUI) return "credui";
+    if (cpus == CPUS_LOGON) return "logon";
+    return "unlock";
+}
+
+// One overlapped read or write that gives up at the deadline or when the credential stops.
+static bool PipeIo(HANDLE hPipe, bool write, void* buffer, DWORD cb, DWORD* done, ULONGLONG deadline,
+                   const volatile BOOL* stop, DWORD* error)
+{
+    *done = 0;
+    *error = ERROR_SUCCESS;
+    OVERLAPPED ov = {0};
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent) { *error = GetLastError(); return false; }
+    BOOL ok = write ? WriteFile(hPipe, buffer, cb, NULL, &ov) : ReadFile(hPipe, buffer, cb, NULL, &ov);
+    DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+    if (!ok && err != ERROR_IO_PENDING)
     {
-        LogMsg(L"EnsureDaemonRunning: face service pipe already active.");
-        return;
+        CloseHandle(ov.hEvent);
+        *error = err;
+        return false;
     }
-
-    LogMsg(L"EnsureDaemonRunning: pipe not detected, auto-launching face_service daemon for startup/reboot...");
-
-    WCHAR dllPath[MAX_PATH] = {0};
-    GetModuleFileNameW(g_hInst, dllPath, ARRAYSIZE(dllPath));
-    PathRemoveFileSpecW(dllPath); // remove FaceCredentialProvider.dll -> credential_provider
-    PathRemoveFileSpecW(dllPath); // remove credential_provider -> Project Root
-
-    WCHAR pythonExe[MAX_PATH] = {0};
-    StringCchPrintfW(pythonExe, ARRAYSIZE(pythonExe), L"%s\\.venv\\Scripts\\pythonw.exe", dllPath);
-
-    WCHAR serviceScript[MAX_PATH] = {0};
-    StringCchPrintfW(serviceScript, ARRAYSIZE(serviceScript), L"%s\\service\\face_service.py", dllPath);
-
-    if (!PathFileExistsW(pythonExe) || !PathFileExistsW(serviceScript))
+    while (!ok)
     {
-        LogMsg(L"EnsureDaemonRunning: executable not found at %s or %s", pythonExe, serviceScript);
-        return;
-    }
-
-    WCHAR cmdLine[MAX_PATH * 3] = {0};
-    StringCchPrintfW(cmdLine, ARRAYSIZE(cmdLine), L"\"%s\" \"%s\"", pythonExe, serviceScript);
-
-    STARTUPINFOW si = {0};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    PROCESS_INFORMATION pi = {0};
-
-    BOOL bCreated = CreateProcessW(
-        pythonExe,
-        cmdLine,
-        NULL,
-        NULL,
-        FALSE,
-        CREATE_NO_WINDOW | DETACHED_PROCESS | 0x01000000, // 0x01000000 = CREATE_BREAKAWAY_FROM_JOB
-        NULL,
-        dllPath, // Set working directory to project root
-        &si,
-        &pi
-    );
-
-    if (bCreated)
-    {
-        LogMsg(L"EnsureDaemonRunning: spawned background daemon PID=%lu. Waiting for pipe initialization...", pi.dwProcessId);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-
-        for (int i = 0; i < 35; i++)
+        if (*stop || GetTickCount64() >= deadline)
         {
-            if (WaitNamedPipeW(pipeName, 100))
-            {
-                LogMsg(L"EnsureDaemonRunning: daemon pipe became ready in %d ms!", (i + 1) * 100);
-                return;
-            }
-            Sleep(100);
+            CancelIoEx(hPipe, &ov);
+            GetOverlappedResult(hPipe, &ov, done, TRUE);
+            CloseHandle(ov.hEvent);
+            *error = ERROR_OPERATION_ABORTED;
+            return false;
         }
-        LogMsg(L"EnsureDaemonRunning: timed out waiting for spawned pipe.");
+        if (WaitForSingleObject(ov.hEvent, 100) == WAIT_OBJECT_0) break;
     }
-    else
+    BOOL result = GetOverlappedResult(hPipe, &ov, done, FALSE);
+    *error = result ? ERROR_SUCCESS : GetLastError();  // ERROR_MORE_DATA: oversized message
+    CloseHandle(ov.hEvent);
+    return result != FALSE;
+}
+
+FaceCredential::VerifyOutcome FaceCredential::RequestVerification(VerifyReply* reply)
+{
+    ZeroMemory(reply, sizeof(*reply));
+    if (!m_pszUserSid) return VO_ERROR;
+
+    HANDLE hPipe = INVALID_HANDLE_VALUE;
+    for (int retry = 0; !m_bStopThread && retry < 10; retry++)
     {
-        LogMsg(L"EnsureDaemonRunning: CreateProcessW failed: %lu", GetLastError());
+        hPipe = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (hPipe != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(kPipeName, 300);
+        else Sleep(80);
     }
+    if (hPipe == INVALID_HANDLE_VALUE) return VO_UNAVAILABLE;
+
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    if (!SetNamedPipeHandleState(hPipe, &mode, NULL, NULL) || !HazeIpc::VerifyPipeServer(hPipe, m_pszUserSid))
+    {
+        LogMsg(L"RequestVerification: pipe server is not the signed-in user's face service; ignoring it.");
+        CloseHandle(hPipe);
+        return VO_ERROR;
+    }
+
+    char nonce[33] = {0};
+    char request[512] = {0};
+    if (!HazeIpc::GenerateNonce(nonce) ||
+        !HazeIpc::BuildVerifyRequest(nonce, m_pszUserSid, ScenarioName(m_cpus), request, sizeof(request)))
+    {
+        CloseHandle(hPipe);
+        return VO_ERROR;
+    }
+
+    // Generous upper bound: one attempt (3.5 s) plus a challenge extension (5 s) plus camera start.
+    ULONGLONG deadline = GetTickCount64() + 20000;
+    DWORD done = 0, err = 0;
+    if (!PipeIo(hPipe, true, request, (DWORD)strlen(request), &done, deadline, &m_bStopThread, &err) ||
+        done != strlen(request))
+    {
+        CloseHandle(hPipe);
+        return VO_UNAVAILABLE;
+    }
+
+    VerifyOutcome outcome = VO_ERROR;
+    char buffer[HazeIpc::kMaxMessage + 1];
+    while (!m_bStopThread)
+    {
+        ZeroMemory(buffer, sizeof(buffer));
+        if (!PipeIo(hPipe, false, buffer, HazeIpc::kMaxMessage, &done, deadline, &m_bStopThread, &err) || done == 0)
+        {
+            LogMsg(L"RequestVerification: read ended (err=%lu).", err);
+            outcome = err == ERROR_OPERATION_ABORTED ? VO_ERROR : VO_UNAVAILABLE;
+            break;
+        }
+        buffer[done] = '\0';
+        HazeIpc::ReplyKind kind = HazeIpc::Classify(buffer, nonce);
+        if (kind == HazeIpc::REPLY_PROGRESS)
+        {
+            WCHAR text[160] = {0};
+            bool low = false;
+            if (HazeIpc::JsonGetBool(buffer, "low_light", &low)) m_overlay.SetLowLight(low);
+            if (HazeIpc::JsonGetString(buffer, "prompt", text, ARRAYSIZE(text)))
+                m_overlay.SetPrompt(text);
+            else if (HazeIpc::JsonGetString(buffer, "status", text, ARRAYSIZE(text)))
+                m_overlay.SetPrompt(text);
+            continue;
+        }
+        if (kind != HazeIpc::REPLY_RESULT)
+        {
+            LogMsg(L"RequestVerification: malformed or unbound reply rejected.");
+            outcome = VO_ERROR;
+            break;
+        }
+
+        char status[24] = {0};
+        HazeIpc::JsonGetAscii(buffer, "status", status, sizeof(status));
+        HazeIpc::JsonGetString(buffer, "status_text", reply->statusText, ARRAYSIZE(reply->statusText));
+        HazeIpc::JsonGetBool(buffer, "low_light", &reply->lowLight);
+        if (strcmp(status, "verified") == 0)
+        {
+            if (!HazeIpc::ValidateVerifiedResult(buffer, nonce, m_pszUserSid, GetTickCount64()))
+            {
+                LogMsg(L"RequestVerification: verified reply failed binding or freshness checks; rejected.");
+                outcome = VO_ERROR;
+                break;
+            }
+            HazeIpc::JsonGetString(buffer, "username", reply->username, ARRAYSIZE(reply->username));
+            HazeIpc::JsonGetString(buffer, "domain", reply->domain, ARRAYSIZE(reply->domain));
+            HazeIpc::JsonGetString(buffer, "sound", reply->sound, ARRAYSIZE(reply->sound));
+            if (HazeIpc::JsonGetString(buffer, "pin", reply->secret, ARRAYSIZE(reply->secret)) && reply->secret[0])
+                reply->isPin = true;
+            else
+                HazeIpc::JsonGetString(buffer, "password", reply->secret, ARRAYSIZE(reply->secret));
+            outcome = VO_VERIFIED;
+        }
+        else if (strcmp(status, "failed") == 0) outcome = VO_FAILED;
+        else if (strcmp(status, "no_face") == 0) outcome = VO_NO_FACE;
+        else if (strcmp(status, "locked_out") == 0)
+        {
+            ULONGLONG after = 0;
+            if (HazeIpc::JsonGetUInt64(buffer, "retry_after_s", &after))
+            {
+                reply->retryAfterS = after;
+                outcome = VO_LOCKED_OUT;
+            }
+            else
+            {
+                outcome = VO_SIGNIN_REQUIRED;  // retry_after_s is null: a Windows sign-in is required
+            }
+        }
+        else outcome = VO_ERROR;
+        break;
+    }
+    HazeIpc::SecureZero(buffer, sizeof(buffer));
+    CloseHandle(hPipe);
+    return outcome;
+}
+
+// Waits for a wake trigger (mouse, keys) or minMs/periodic re-scan. Returns false when stopping.
+bool FaceCredential::Standby(DWORD minMs, DWORD periodicMs, bool credUI)
+{
+    POINT lastCursor = {0, 0};
+    GetCursorPos(&lastCursor);
+    ULONGLONG start = GetTickCount64();
+    while (!m_bStopThread && !m_bVerified)
+    {
+        Sleep(30);
+        if (credUI && !IsCredUIDialogOpen()) return true;
+        ULONGLONG elapsed = GetTickCount64() - start;
+        if (elapsed < minMs) continue;
+        POINT ptNow = {0, 0};
+        GetCursorPos(&ptNow);
+        bool mouseMoved = (abs(ptNow.x - lastCursor.x) > 3 || abs(ptNow.y - lastCursor.y) > 3);
+        if (mouseMoved) lastCursor = ptNow;
+        bool mouseClicked = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
+                            ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+        bool keyPressed = ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0) ||
+                          ((GetAsyncKeyState(VK_RETURN) & 0x8000) != 0) ||
+                          ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) ||
+                          ((GetAsyncKeyState(VK_UP) & 0x8000) != 0) ||
+                          ((GetAsyncKeyState(VK_DOWN) & 0x8000) != 0);
+        if (mouseMoved || mouseClicked || keyPressed || elapsed >= periodicMs) return true;
+    }
+    return false;
 }
 
 void FaceCredential::DoVerification()
 {
-    EnsureDaemonRunning();
-    LogMsg(L"DoVerification: entering continuous wake/presence verification loop (scenario=%d)...", m_cpus);
-
-    POINT lastCursor = {0, 0};
-    GetCursorPos(&lastCursor);
+    const bool credUI = (m_cpus == CPUS_CREDUI);
+    if (credUI && !HazeIpc::CredentialDialogsAllowed())
+    {
+        LogMsg(L"DoVerification: credential dialogs are not enabled for face sign-in; staying idle.");
+        return;
+    }
+    if (!m_pszUserSid)
+    {
+        LogMsg(L"DoVerification: no user SID for this screen; face sign-in unavailable.");
+        return;
+    }
+    LogMsg(L"DoVerification: entering verification loop (scenario=%d).", m_cpus);
     bool credUiFieldCleared = false;
-
-    const WCHAR* pipeName = L"\\\\.\\pipe\\HazeUnlockPipe";
 
     while (!m_bStopThread && !m_bVerified)
     {
-        bool bIsCredUI = (m_cpus == CPUS_CREDUI || (int)m_cpus == 3 || (int)m_cpus == 4 || IsCredUIDialogOpen());
-
-        if (bIsCredUI && !IsCredUIDialogOpen())
+        if (credUI && !IsCredUIDialogOpen())
         {
-            // CredUI dialog closed
             Sleep(80);
             continue;
         }
-
-        if (bIsCredUI && !credUiFieldCleared)
+        if (credUI && !credUiFieldCleared)
         {
             credUiFieldCleared = true;
             HWND hwndDlg = FindWindowW(L"Credential Dialog Xaml Host", L"Windows Security");
-            if (!hwndDlg) hwndDlg = FindWindowW(NULL, L"Windows Security");
-            if (!hwndDlg) hwndDlg = FindWindowW(L"Credential Dialog Xaml Host", NULL);
             if (hwndDlg && IsWindowVisible(hwndDlg))
             {
                 SetForegroundWindow(hwndDlg);
                 Sleep(20);
-                for (int i = 0; i < 15; i++)
-                {
-                    FastSendKey(VK_BACK);
-                }
-                LogMsg(L"DoVerification: cleared CredUI PIN field via Backspace before face verification.");
+                for (int i = 0; i < 15; i++) FastSendKey(VK_BACK);
             }
         }
 
-        // Show scanning animation
-        EnterCriticalSection(&m_cs);
-        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Looking for you...");
-        m_overlay.SetState(OVERLAY_SCANNING, L"Looking for you...");
-        LeaveCriticalSection(&m_cs);
-
-        HANDLE hPipe = INVALID_HANDLE_VALUE;
-        int retry = 0;
-        while (!m_bStopThread && retry < 20)
+        if (!FaceServiceAvailable(200))
         {
-            hPipe = CreateFileW(
-                pipeName,
-                GENERIC_READ | GENERIC_WRITE,
-                0,
-                NULL,
-                OPEN_EXISTING,
-                0,
-                NULL
-            );
-            if (hPipe != INVALID_HANDLE_VALUE)
-                break;
-
-            DWORD err = GetLastError();
-            if (err == ERROR_PIPE_BUSY)
-            {
-                WaitNamedPipeW(pipeName, 500);
-            }
-            else
-            {
-                Sleep(80);
-            }
-            retry++;
-        }
-
-        if (hPipe == INVALID_HANDLE_VALUE)
-        {
-            LogMsg(L"DoVerification: could not connect to pipe (err=%lu). Retrying...", GetLastError());
-            Sleep(500);
-            EnsureDaemonRunning();
+            // Not signed in yet (first sign-in after a restart) or the service is stopped: PIN only.
+            if (!Standby(3000, 5000, credUI)) break;
             continue;
         }
 
-        LogMsg(L"DoVerification: pipe connected. Sending VERIFY command...");
-        const char cmd[] = "VERIFY\n";
-        DWORD bytesWritten = 0;
-        WriteFile(hPipe, cmd, (DWORD)strlen(cmd), &bytesWritten, NULL);
+        EnterCriticalSection(&m_cs);
+        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Scanning face");
+        m_overlay.SetState(OVERLAY_SCANNING, L"Scanning face");
+        m_overlay.SetPrompt(nullptr);
+        LeaveCriticalSection(&m_cs);
 
-        char buffer[2048] = {0};
-        DWORD bytesRead = 0;
-        BOOL bRead = ReadFile(hPipe, buffer, sizeof(buffer) - 1, &bytesRead, NULL);
-        CloseHandle(hPipe);
+        VerifyReply reply;
+        VerifyOutcome outcome = RequestVerification(&reply);
+        m_overlay.SetLowLight(reply.lowLight);
+        m_overlay.SetPrompt(nullptr);
+        DWORD pauseMs = 0;
 
-        if (bRead && bytesRead > 0)
+        switch (outcome)
         {
-            buffer[bytesRead] = '\0';
-            LogMsg(L"DoVerification: pipe response received (%d bytes)", bytesRead);
+        case VO_VERIFIED:
+            break;
+        case VO_FAILED:
+            m_overlay.SetState(OVERLAY_FAILED, reply.statusText[0] ? reply.statusText : L"Verification unsuccessful");
+            pauseMs = 2500;
+            break;
+        case VO_LOCKED_OUT:
+            m_overlay.SetState(OVERLAY_FAILED, L"Face unlock paused. Use your PIN.");
+            pauseMs = (DWORD)(reply.retryAfterS < 300 ? reply.retryAfterS : 300) * 1000;
+            break;
+        case VO_SIGNIN_REQUIRED:
+            m_overlay.SetState(OVERLAY_FAILED, L"Use your PIN or password to sign in");
+            LogMsg(L"DoVerification: too many unsuccessful attempts; face sign-in paused until Windows sign-in.");
+            return;
+        case VO_NO_FACE:
+            break;
+        default:
+            pauseMs = 3000;
+            break;
+        }
 
-            bool bLowLight = (strstr(buffer, "\"low_light\": true") != NULL);
-            m_overlay.SetLowLight(bLowLight);
+        if (outcome != VO_VERIFIED)
+        {
+            HazeIpc::SecureZero(&reply, sizeof(reply));
+            if (!Standby(pauseMs, pauseMs > 1000 ? pauseMs : 1000, credUI)) break;
+            continue;
+        }
 
-            WCHAR soundSetting[MAX_PATH] = {0};
-            ExtractJsonString(buffer, "sound", soundSetting, ARRAYSIZE(soundSetting));
-            if (wcslen(soundSetting) > 0)
+        LogMsg(L"Face verified by the face service (bound, fresh reply).");
+        if (reply.sound[0]) m_overlay.SetSound(reply.sound);
+        EnterCriticalSection(&m_cs);
+        if (reply.username[0]) StringCchCopyW(m_username, ARRAYSIZE(m_username), reply.username);
+        StringCchCopyW(m_domain, ARRAYSIZE(m_domain), reply.domain);
+        m_bVerified = TRUE;
+        // Windows has not unlocked yet: say what is known, never "Welcome".
+        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Face verified");
+        m_overlay.SetState(OVERLAY_VERIFIED, L"Face verified");
+        LeaveCriticalSection(&m_cs);
+
+        if (m_pProvider && !credUI) m_pProvider->OnFaceVerified();
+
+        if (reply.secret[0])
+        {
+            // Type only into the surface this request was for: the locked session's PIN box, or
+            // (opt-in) the credential dialog that is open right now.
+            bool target = credUI ? IsCredUIDialogOpen() : IsLockScreenDesktop();
+            if (!target)
             {
-                m_overlay.SetSound(soundSetting);
-            }
-
-            if (strstr(buffer, "\"status\": \"verified\""))
-            {
-                LogMsg(L"Face verified by daemon!");
-                ExtractJsonString(buffer, "username", m_username, ARRAYSIZE(m_username));
-                ExtractJsonString(buffer, "domain", m_domain, ARRAYSIZE(m_domain));
-                ExtractJsonString(buffer, "password", m_password, ARRAYSIZE(m_password));
-                ExtractJsonString(buffer, "pin", m_pin, ARRAYSIZE(m_pin));
-
-                EnterCriticalSection(&m_cs);
-                m_bVerified = TRUE;
-                m_hasPassword = (wcslen(m_password) > 0);
-                StringCchPrintfW(m_statusText, ARRAYSIZE(m_statusText), L"Welcome, %s", m_username);
-                m_overlay.SetState(OVERLAY_VERIFIED, m_statusText);
-                LeaveCriticalSection(&m_cs);
-
-                HWND hwndDlgCheck = FindWindowW(L"Credential Dialog Xaml Host", L"Windows Security");
-                if (!hwndDlgCheck) hwndDlgCheck = FindWindowW(NULL, L"Windows Security");
-                if (!hwndDlgCheck) hwndDlgCheck = FindWindowW(L"Credential Dialog Xaml Host", NULL);
-                bool bLockScreenScenario =
-                    m_cpus == CPUS_UNLOCK_WORKSTATION ||
-                    m_cpus == CPUS_LOGON ||
-                    (int)m_cpus == 0 ||
-                    (int)m_cpus == 1;
-                bool bIsCredUI = !bLockScreenScenario &&
-                                 ((hwndDlgCheck != NULL && IsWindowVisible(hwndDlgCheck)) ||
-                                  m_cpus == CPUS_CREDUI ||
-                                  (int)m_cpus == 3 ||
-                                  (int)m_cpus == 4);
-
-                if (m_pProvider && !bIsCredUI)
-                {
-                    LogMsg(L"Face verified! Triggering CredentialsChanged for lock screen...");
-                    m_pProvider->OnFaceVerified();
-                }
-
-                LPCWSTR secret = (wcslen(m_pin) > 0) ? m_pin : m_password;
-                if (wcslen(secret) > 0)
-                {
-                    LogMsg(L"Face verified! Triggering instant password/PIN auto-fill (%d characters, bIsCredUI=%d)...",
-                           (int)wcslen(secret), bIsCredUI);
-                    SimulatePinInput(secret, bIsCredUI);
-
-                    // Monitor the result without sending a second PIN sequence.
-                    LogMsg(L"Starting post-verification monitor (bIsCredUI=%d)...", bIsCredUI);
-                    DWORD startTime = GetTickCount();
-                    bool lockScreenRetrySent = false;
-
-                    while (!m_bStopThread && (GetTickCount() - startTime < 8000))
-                    {
-                        Sleep(60);
-                        if (m_bStopThread) break;
-
-                        if (!bIsCredUI && !IsLockScreenDesktop())
-                        {
-                            LogMsg(L"Guardian: Workstation unlocked or desktop switched. Exiting guardian loop.");
-                            break;
-                        }
-
-                        if (bIsCredUI && !IsCredUIDialogOpen())
-                        {
-                            LogMsg(L"Guardian: CredUI dialog closed. Authentication successful.");
-                            m_overlay.Hide(true);
-                            break;
-                        }
-
-                        if (!bIsCredUI && !lockScreenRetrySent &&
-                            (GetTickCount() - startTime >= 1400) &&
-                            IsLockScreenDesktop())
-                        {
-                            // LogonUI can consume the first wake pulse while
-                            // transitioning to the PIN field. Retry once only
-                            // while the workstation is still locked.
-                            lockScreenRetrySent = true;
-                            LogMsg(L"Monitor: lock screen still active; retrying PIN fill once.");
-                            SimulatePinInput(secret, false);
-                        }
-
-                    }
-                }
-                break; // Verification complete and unlocked!
+                LogMsg(L"Face verified, but the sign-in surface changed; nothing typed.");
             }
             else
             {
-                LogMsg(L"Face verification round completed: no face or match. Camera is idle. Entering wake standby...");
+                SimulatePinInput(reply.secret, credUI);
+                DWORD startTime = GetTickCount();
+                bool lockScreenRetrySent = false;
+                while (!m_bStopThread && (GetTickCount() - startTime < 8000))
+                {
+                    Sleep(60);
+                    if (!credUI && !IsLockScreenDesktop())
+                    {
+                        LogMsg(L"Monitor: Windows switched away from the lock screen.");
+                        break;
+                    }
+                    if (credUI && !IsCredUIDialogOpen())
+                    {
+                        m_overlay.Hide(true);
+                        break;
+                    }
+                    if (!credUI && !lockScreenRetrySent && (GetTickCount() - startTime >= 1400) && IsLockScreenDesktop())
+                    {
+                        // LogonUI can consume the first input while moving focus to the PIN field.
+                        lockScreenRetrySent = true;
+                        LogMsg(L"Monitor: lock screen still active; retrying PIN entry once.");
+                        SimulatePinInput(reply.secret, false);
+                    }
+                }
             }
         }
-
-        if (m_bStopThread || m_bVerified) break;
-
-        // ── LOW-POWER STANDBY MONITOR ──
-        // The camera is completely OFF (LED is off).
-        // Monitors user activity (mouse move, mouse click, keyboard key, spacebar) or periodic 1.0s re-scan.
-        GetCursorPos(&lastCursor);
-        DWORD standbyStart = GetTickCount();
-
-        while (!m_bStopThread && !m_bVerified)
-        {
-            Sleep(30);
-            if (m_bStopThread) break;
-
-            if (bIsCredUI && !IsCredUIDialogOpen())
-            {
-                break;
-            }
-
-            POINT ptNow = {0, 0};
-            GetCursorPos(&ptNow);
-            bool mouseMoved = (abs(ptNow.x - lastCursor.x) > 3 || abs(ptNow.y - lastCursor.y) > 3);
-            if (mouseMoved) lastCursor = ptNow;
-
-            bool mouseClicked = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
-                                ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
-
-            bool keyPressed = ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0) ||
-                              ((GetAsyncKeyState(VK_RETURN) & 0x8000) != 0) ||
-                              ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) ||
-                              ((GetAsyncKeyState(VK_BACK) & 0x8000) != 0) ||
-                              ((GetAsyncKeyState(VK_UP) & 0x8000) != 0) ||
-                              ((GetAsyncKeyState(VK_DOWN) & 0x8000) != 0);
-
-            DWORD elapsedStandby = GetTickCount() - standbyStart;
-            bool periodicWake = (elapsedStandby >= 1000); // Check for user every 1.0s on lock screen and pulse camera LED
-
-            if (mouseMoved || mouseClicked || keyPressed || periodicWake)
-            {
-                LogMsg(L"Wake trigger (mouseMove=%d, click=%d, key=%d, periodic=%d). Resuming face verification immediately!",
-                       mouseMoved, mouseClicked, keyPressed, periodicWake);
-                break; // Break standby loop to start next verification attempt immediately!
-            }
-        }
+        HazeIpc::SecureZero(&reply, sizeof(reply));
+        break;
     }
 
     LogMsg(L"DoVerification exited (m_bVerified=%d, m_bStopThread=%d)", m_bVerified, m_bStopThread);
@@ -1296,7 +1309,7 @@ HRESULT FaceCredential::CommandLinkClicked(DWORD dwFieldID)
     if (!m_bVerified)
     {
         EnterCriticalSection(&m_cs);
-        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Haze Unlock: Looking for you...");
+        StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Scanning face");
         m_overlay.SetState(OVERLAY_SCANNING);
         LeaveCriticalSection(&m_cs);
         if (m_pEvents)
