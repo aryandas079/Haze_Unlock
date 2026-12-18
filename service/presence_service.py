@@ -16,7 +16,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from engine.face_engine import FaceEngine
-from service.presence_config import CHECK_INTERVAL, label, load_timeout
+from service.presence_config import camera_index, desktop_camera_active, CHECK_INTERVAL, check_interval, label, load_timeout
 
 LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
 MUTEX_NAME = "Global\\HazeUnlockPresence"
@@ -143,7 +143,8 @@ def run():
     try:
         while True:
             timeout = load_timeout()
-            next_check += CHECK_INTERVAL
+            interval = check_interval()  # re-read every cycle, so the Settings picker takes effect without a restart
+            next_check += interval
             delay = next_check - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
@@ -151,7 +152,7 @@ def run():
                 next_check = time.monotonic()
 
             try:
-                if timeout is None:
+                if timeout is None or desktop_camera_active():
                     absence_start = None
                     continue
                 if is_locked():
@@ -159,7 +160,7 @@ def run():
                     continue
 
                 if camera is None or not camera.isOpened():
-                    camera = open_camera(0)
+                    camera = open_camera(camera_index())
                 if camera is None:
                     log_service("Camera unavailable; presence check skipped.")
                     continue
@@ -201,7 +202,7 @@ def run():
                     absence_start = None
                     continue
 
-                if is_user_active(CHECK_INTERVAL):
+                if is_user_active(interval):
                     if absence_start is not None:
                         log_service("User activity detected (typing/mouse); resetting absence timer.")
                     absence_start = None

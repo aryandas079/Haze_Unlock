@@ -1,4 +1,5 @@
 import os
+import threading
 import sys
 import webview
 
@@ -41,6 +42,20 @@ def show_transparent_hello(username="Aryan"):
         easy_drag=False
     )
 
+    finished = threading.Event()
+
+    def previewFinished():
+        finished.set()
+
+    window.expose(previewFinished)
+    window.events.closed += finished.set
+
+    def close_after_preview():
+        # Also release the frameless window if the page or JS bridge fails.
+        finished.wait(timeout=15)
+        if not window.events.closed.is_set():
+            window.destroy()
+
     # Inject username into the page once it loads
     def on_loaded():
         safe_name = username.replace("'", "\\'")
@@ -48,7 +63,7 @@ def show_transparent_hello(username="Aryan"):
 
     window.events.loaded += on_loaded
 
-    webview.start()
+    webview.start(close_after_preview)
 
 if __name__ == "__main__":
     name = sys.argv[1] if len(sys.argv) > 1 else "Aryan"

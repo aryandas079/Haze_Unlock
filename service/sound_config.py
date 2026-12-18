@@ -9,16 +9,30 @@ CONFIG_FILE = os.path.join(
     "presence_config.json",
 )
 
-SOUND_PRESETS = [
-    ("Default (Windows Hello Soft Chime)", "default"),
-    ("Windows Unlock", r"C:\Windows\Media\Windows Unlock.wav"),
-    ("Windows Notify", r"C:\Windows\Media\Windows Notify.wav"),
-    ("Chimes", r"C:\Windows\Media\chimes.wav"),
-    ("Chord", r"C:\Windows\Media\chord.wav"),
-    ("Ding", r"C:\Windows\Media\ding.wav"),
-    ("Tada", r"C:\Windows\Media\tada.wav"),
-    ("None (Silent)", "none"),
+MEDIA_DIR = r"C:\Windows\Media"
+# Must match SoundNames in Desktop\SoundPickers.cs. Only files that exist on this PC are offered.
+# (file name in C:\Windows\Media, label shown in the app). Labels are plain descriptions, not the file names.
+SOUND_NAMES = [
+    ("Windows Unlock", "Open Door"), ("Windows Logon", "Welcome"),
+    ("Windows Notify System Generic", "Soft Tap"), ("Windows Notify Calendar", "Bell"),
+    ("Windows Notify Messaging", "Bubble"), ("Windows Background", "Pulse"),
+    ("Windows Proximity Notification", "Glow"), ("Windows Message Nudge", "Nudge"),
+    ("Chimes", "Wind Chimes"), ("Chord", "Harmony"), ("Ding", "Ping"), ("Tada", "Fanfare"),
+    ("Speech On", "Rise"), ("Alarm01", "Sunrise"), ("Ring01", "Echo"),
 ]
+
+
+def available_sounds():
+    presets = [("Haze Chime", "default")]
+    for file_name, label in SOUND_NAMES:
+        path = os.path.join(MEDIA_DIR, file_name + ".wav")
+        if os.path.exists(path):
+            presets.append((label, path))
+    presets.append(("Silent", "none"))
+    return presets
+
+
+SOUND_PRESETS = available_sounds()
 
 
 def load_sound():
@@ -27,6 +41,14 @@ def load_sound():
             return json.load(handle).get("sound", "default")
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return "default"
+
+
+def load_failure_sound():
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+            return json.load(handle).get("failure_sound", "none")
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return "none"
 
 
 def save_sound(sound_choice):
@@ -69,7 +91,7 @@ def prompt_sound():
     print("  Custom path (e.g. C:\\path\\to\\custom.wav)")
 
     while True:
-        choice = input("\nSelect sound [1-8] (default: 1): ").strip()
+        choice = input(f"\nSelect sound [1-{len(SOUND_PRESETS)}] (default: 1): ").strip()
         if not choice:
             return "default"
 
@@ -93,7 +115,7 @@ def prompt_sound():
             play_preview(choice)
             return choice
 
-        print("Invalid choice. Enter 1-8 or a valid .wav file path.")
+        print(f"Invalid choice. Enter 1-{len(SOUND_PRESETS)} or a valid .wav file path.")
 
 
 if __name__ == "__main__":

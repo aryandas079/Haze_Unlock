@@ -9,26 +9,24 @@ public sealed partial class AboutView : UserControl
     public AboutView()
     {
         InitializeComponent();
+        ProductTitle.Children.Add(MainWindow.Info("Haze Unlock", "Face sign-in and automatic locking for Windows. Face processing runs locally on this PC."));
         Mark.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "HazeUnlock.png")));
         static Microsoft.UI.Xaml.Media.Imaging.BitmapImage Brand(string name) =>
             new(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", name + ".png")));
         LinkedInMark.Source = Brand("LinkedIn");
         GitHubMark.Source = Brand("GitHub");
         StoreMark.Source = Brand("Store");
-        var c = Palette.Accent;
-        Halo.Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(100,c.R,c.G,c.B));
         AboutVersionText.Text = $"Version {typeof(App).Assembly.GetName().Version?.ToString(3)}";
     }
 
     void LayoutChanged(object sender, SizeChangedEventArgs e)
     {
         bool stack = e.NewSize.Width < 600;
-        Groups.ColumnSpacing = stack ? 0 : 16;
+        Groups.ColumnSpacing = stack ? 0 : 36;
         Groups.ColumnDefinitions[1].Width = stack ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Grid.SetColumn(Help, stack ? 0 : 1);
         Grid.SetRow(Help, stack ? 1 : 0);
         Help.Margin = new Thickness(0, stack ? 16 : 0, 0, 0);
-        Artwork.Visibility = stack ? Visibility.Collapsed : Visibility.Visible;
     }
 
     Task<ContentDialogResult> Show(string title, string text) => new ContentDialog {

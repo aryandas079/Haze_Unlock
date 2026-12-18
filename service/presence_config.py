@@ -19,19 +19,68 @@ PRESETS = (
 )
 
 
+def camera_index():
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as handle:
+            index = json.load(handle).get("camera_index")
+        return index if type(index) is int and 0 <= index <= 15 else 0
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def desktop_camera_active():
+    # Kernel releases the handle even if WinUI closes during a capture.
+    import ctypes
+    kernel = ctypes.windll.kernel32
+    handle = kernel.OpenMutexW(0x00100000, False, "Global\\HazeUnlockCamera")
+    if handle:
+        kernel.CloseHandle(handle)
+        return True
+    return kernel.GetLastError() == 5
+
+
 def load_timeout():
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
             value = json.load(handle).get("timeout_seconds", 30)
         return None if value is None else max(1, int(value))
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (OSError, ValueError, TypeError, AttributeError):
         return 30
 
 
 def save_timeout(seconds):
+    # Keep the other settings in the same file (for example the unlock sound).
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+    data = {}
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, TypeError, AttributeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["timeout_seconds"] = seconds
     with open(CONFIG_FILE, "w", encoding="utf-8") as handle:
-        json.dump({"timeout_seconds": seconds}, handle, indent=2)
+        json.dump(data, handle, indent=2)
+
+
+def check_interval():
+    """Seconds between the guard's face checks, from the Settings picker. Clamped to 1..10."""
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+            value = float(json.load(handle).get("check_interval_seconds", CHECK_INTERVAL))
+    except (OSError, ValueError, TypeError, AttributeError):
+        value = CHECK_INTERVAL
+    return min(10.0, max(1.0, value))
+
+
+def auto_brighten_enabled():
+    """Lock-screen brightening in low light; off unless the user turns it on."""
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as handle:
+            return bool(json.load(handle).get("auto_brighten", False))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def max_missed_checks(seconds):

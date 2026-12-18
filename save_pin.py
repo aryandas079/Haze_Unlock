@@ -48,4 +48,8 @@ def main():
     return 0
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    # Opened from the app in its own console window: keep it open so the result can be read.
+    if sys.stdin.isatty():
+        input("\nPress Enter to close this window...")
+    sys.exit(code)
