@@ -27,3 +27,9 @@ Haze Unlock/
 Desktop/bin/
 Desktop/obj/
 Release/
+
+tests/bin/
+tests/obj/
+
+# Local registry exports and backups (not project source)
+spotlight-backup-2026-12-18/

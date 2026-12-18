@@ -1,3 +1,4 @@
+import json
 import os
 import pickle
 import tempfile
@@ -30,15 +31,32 @@ def save_profile(username, embeddings):
         None,
         CRYPTPROTECT_LOCAL_MACHINE
     )
-    # A cancelled desktop capture must never truncate the enrolled profile.
-    with tempfile.NamedTemporaryFile(dir=PROFILE_DIR, suffix=".enc", delete=False) as pending:
-        pending.write(encrypted_blob)
+    return _replace_encrypted(PROFILE_FILE, encrypted_blob)
+
+
+def _replace_encrypted(path, blob):
+    # Keep the previous enrollment intact on cancellation or write failure.
+    fd, pending = tempfile.mkstemp(dir=PROFILE_DIR, prefix="haze-", suffix=".pending")
     try:
-        os.replace(pending.name, PROFILE_FILE)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(blob)
+        os.replace(pending, path)
     finally:
-        if os.path.exists(pending.name):
-            os.unlink(pending.name)
-    return PROFILE_FILE
+        if os.path.exists(pending):
+            os.unlink(pending)
+    return path
+
+
+def save_desktop_pin(pin):
+    """The desktop daemon runs as the signed-in user. Never persist a plaintext PIN."""
+    import win32api
+    if not (4 <= len(pin) <= 63 and all("!" <= ch <= "~" for ch in pin)):
+        raise ValueError("Enter a PIN of 4 to 63 printable ASCII characters without spaces.")
+    os.makedirs(PROFILE_DIR, exist_ok=True)
+    raw = json.dumps({"username": win32api.GetUserName(), "pin": pin}).encode()
+    blob = win32crypt.CryptProtectData(raw, "HazeUnlockDesktop", None, None, None, 1)
+    return _replace_encrypted(CREDS_FILE, blob)
+
 
 def load_profile():
     """
@@ -88,9 +106,8 @@ def save_credentials(username, password=None, domain=None, pin=None):
         None,
         CRYPTPROTECT_LOCAL_MACHINE
     )
-    with open(CREDS_FILE, "wb") as f:
-        f.write(encrypted_blob)
-    return CREDS_FILE
+    return _replace_encrypted(CREDS_FILE, encrypted_blob)
+
 
 def load_credentials():
     """Decrypts stored credentials using Windows DPAPI."""
@@ -107,6 +124,8 @@ def load_credentials():
             None,
             0
         )
+        if decrypted_data.startswith(b"{"):
+            return json.loads(decrypted_data)
         return pickle.loads(decrypted_data)
     except Exception as e:
         print(f"Error loading credentials: {e}")
