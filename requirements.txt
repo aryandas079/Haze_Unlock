@@ -1,5 +1,5 @@
 opencv-python>=4.8.0
-numpy>=1.24.0
+numpy>=2.5.5
 pywin32>=306
 mediapipe>=0.10.0
 pywebview>=5.0
