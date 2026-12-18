@@ -172,6 +172,12 @@ class TemporalLiveness:
             return step
         if not obs.usable or obs.landmarks is None:
             return TemporalStep(False)
+        if self._prev is not None and (obs.captured_at - self._prev.captured_at) * 1000.0 > cfg.max_face_gap_ms:
+            # The face was gone or unusable for too long while frames kept arriving. Whatever
+            # comes back (even at the same place, with a similar face) must earn fresh evidence.
+            step = self._reset("face_lost")
+            self._remember(obs)
+            return step
 
         if self._prev is not None:
             prev = self._prev
@@ -199,20 +205,23 @@ class TemporalLiveness:
         landmarks = obs.landmarks
         width = face_width(landmarks)
 
+        # Blinks: eye aspect ratio and blendshapes are two views of one event. Either can see the
+        # eyes close; the blink counts once, when every signal that saw them close sees them open.
         ear = eye_aspect_ratio(landmarks)
         self.ear.append(ear)
         baseline = float(np.percentile(self.ear, 80)) if len(self.ear) >= 3 else ear
+        shapes = obs.blendshapes or {}
+        has_shapes = "eyeBlinkLeft" in shapes or "eyeBlinkRight" in shapes
+        blink_level = max(shapes.get("eyeBlinkLeft", 0.0), shapes.get("eyeBlinkRight", 0.0))
         if ear < 0.70 * baseline:
             self._ear_low = True
-        elif self._ear_low and ear > 0.85 * baseline:
-            self._ear_low = False
-            self.blinks += 1
-        shapes = obs.blendshapes or {}
-        blink_level = max(shapes.get("eyeBlinkLeft", 0.0), shapes.get("eyeBlinkRight", 0.0))
-        if blink_level > 0.55:
+        if has_shapes and blink_level > 0.55:
             self._blink_low = True
-        elif self._blink_low and blink_level < 0.25:
-            self._blink_low = False
+        ear_open = ear > 0.85 * baseline
+        shapes_open = not has_shapes or blink_level < 0.25
+        if (self._ear_low or self._blink_low) and (ear_open or not self._ear_low) \
+                and (shapes_open or not self._blink_low):
+            self._ear_low = self._blink_low = False
             self.blinks += 1
         for key in _EXPRESSION_KEYS:
             if key in shapes:

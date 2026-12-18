@@ -69,6 +69,8 @@ class TemporalConfig:
     min_window_ms: float = bounded(450.0, 300.0, 3000.0, "Shortest evidence window.")
     max_frame_gap_ms: float = bounded(400.0, 150.0, 600.0, "A longer gap between frames resets the track.")
     max_frame_age_ms: float = bounded(250.0, 100.0, 400.0, "Frames older than this when analysed are stale.")
+    max_face_gap_ms: float = bounded(600.0, 300.0, 1000.0,
+                                     "Longer than this without a usable face resets the track and all evidence.")
     duplicate_frames_to_reject: int = bounded(3, 1, 5, "Identical consecutive frames tolerated before integrity failure.")
     min_nonrigid_residual: float = bounded(0.010, 0.006, 0.05,
                                            "Landmark residual after the best planar homography, in face widths.")
