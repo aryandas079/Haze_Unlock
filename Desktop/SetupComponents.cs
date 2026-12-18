@@ -56,7 +56,21 @@ internal static class SetupComponents
                 .Select(p => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), p))
                 .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Python312\python.exe"))
                 .FirstOrDefault(File.Exists);
-            if (host == null) throw new IOException("Install 64-bit Python 3.12 from python.org and retry Prepare.");
+            if (host == null)
+            {
+                // No Python at all: install it for this user with Windows' own package manager, then carry on.
+                try
+                {
+                    await RunHidden("winget", ["install", "-e", "--id", "Python.Python.3.12", "--scope", "user", "--silent",
+                        "--accept-package-agreements", "--accept-source-agreements"], seconds: 900);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { }
+                host = new[] { @"Python\pythoncore-3.12-64\python.exe", @"Programs\Python\Python312\python.exe" }
+                    .Select(p => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), p))
+                    .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Python312\python.exe"))
+                    .FirstOrDefault(File.Exists);
+            }
+            if (host == null) throw new IOException("Haze could not install Python 3.12 automatically. Install 64-bit Python 3.12 from python.org and retry Prepare.");
             if (await RunHidden(host, ["-I", "-m", "venv", FileAt(".venv")], seconds: 120) != 0)
                 throw new IOException("Could not create the Python environment. Check folder permissions.");
         }
