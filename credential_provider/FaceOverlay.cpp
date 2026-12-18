@@ -303,6 +303,9 @@ FaceOverlay::FaceOverlay() :
     m_failedTime(0),
     m_bPlayedWinkSound(false),
     m_bLowLight(false),
+    m_bFillLight(false),
+    m_fillLightTick(0),
+    m_lightAlpha(0.0f),
     m_scenario(1),
     m_spinProgress(0.0f),
     m_winkProgress(0.0f),
@@ -411,6 +414,18 @@ void FaceOverlay::SetLowLight(bool bLowLight)
     LeaveCriticalSection(&m_cs);
 }
 
+void FaceOverlay::SetFillLight(bool bOn)
+{
+    EnterCriticalSection(&m_cs);
+    if (m_bFillLight != bOn)
+    {
+        m_bFillLight = bOn;
+        LogOverlay(L"SetFillLight changed to: %d", bOn);
+    }
+    if (bOn) m_fillLightTick = GetTickCount();
+    LeaveCriticalSection(&m_cs);
+}
+
 void FaceOverlay::SetSound(const WCHAR* soundChoice)
 {
     EnterCriticalSection(&m_cs);
@@ -450,6 +465,72 @@ void FaceOverlay::Hide(bool bForce)
         CloseHandle(m_hThread);
         m_hThread = NULL;
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Auto-brighten fill light
+// ---------------------------------------------------------------------------------------------
+// In a dark room the display is the only light on your face, and the lock screen is mostly dark.
+// While the face service asks for it, a steady warm-white glow fades in along the left, right and
+// bottom edges of the screen. The top stays clear for the eye, the centre for the PIN box. It
+// never flashes: it fades in and out over 0.6 s and is click-through.
+
+static const DWORD kFillLightTimeoutMs = 20000;  // no word from the service for this long: fade out
+static const float kFillLightFadeMs = 600.0f;
+
+// Builds the glow once and hands it to a layered window, which keeps its own copy.
+static bool PaintFillLight(HWND hwnd, int x, int y, int w, int h)
+{
+    HDC hdcScreen = GetDC(NULL);
+    if (!hdcScreen) return false;
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    BITMAPINFO bmi = {0};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;  // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* pBits = NULL;
+    HBITMAP hBitmap = hdcMem ? CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, &pBits, NULL, 0) : NULL;
+    bool ok = false;
+    if (hBitmap && pBits)
+    {
+        // Strength 0..1 -> premultiplied warm white, softened toward the inside edge.
+        DWORD lut[1025];
+        for (int i = 0; i <= 1024; i++)
+        {
+            float f = (float)i / 1024.0f;
+            DWORD a = (DWORD)(std::pow(f, 1.6f) * 255.0f + 0.5f);
+            lut[i] = (a << 24) | (((255 * a) / 255) << 16) | (((246 * a) / 255) << 8) | ((228 * a) / 255);
+        }
+        const float side = w * 0.20f;    // left and right bands
+        const float bottom = h * 0.20f;  // bottom band
+        DWORD* px = static_cast<DWORD*>(pBits);
+        for (int row = 0; row < h; row++)
+        {
+            float fb = 1.0f - (float)(h - 1 - row) / bottom;
+            for (int col = 0; col < w; col++)
+            {
+                float fl = 1.0f - (float)col / side;
+                float fr = 1.0f - (float)(w - 1 - col) / side;
+                float f = fl > fr ? fl : fr;
+                if (fb > f) f = fb;
+                px[(size_t)row * w + col] = f <= 0.0f ? 0 : lut[(int)((f >= 1.0f ? 1.0f : f) * 1024.0f)];
+            }
+        }
+        HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+        POINT ptSrc = {0, 0};
+        POINT ptDst = {x, y};
+        SIZE sz = {w, h};
+        BLENDFUNCTION blend = { AC_SRC_OVER, 0, 0, AC_SRC_ALPHA };  // starts invisible
+        ok = UpdateLayeredWindow(hwnd, hdcScreen, &ptDst, &sz, hdcMem, &ptSrc, 0, &blend, ULW_ALPHA) != FALSE;
+        SelectObject(hdcMem, hOld);
+    }
+    if (hBitmap) DeleteObject(hBitmap);
+    if (hdcMem) DeleteDC(hdcMem);
+    ReleaseDC(NULL, hdcScreen);
+    return ok;
 }
 
 DWORD WINAPI FaceOverlay::AnimationThread(LPVOID lpParam)
@@ -658,6 +739,32 @@ void FaceOverlay::RunAnimation()
         m_bRunning = FALSE;
         return;
     }
+
+    // The Auto-brighten fill light uses a second, full-screen layered window in the same band,
+    // made only when it is first needed.
+    HWND hwndLight = NULL;
+    bool lightFailed = false;
+    BYTE lightShown = 0;
+    auto createLayered = [&](int x, int y, int w, int h) -> HWND
+    {
+        HWND created = NULL;
+        if (pCreateWindowInBand && bIsLockScreen)
+        {
+            DWORD lightBands[] = { 16, 15, 14, 7, 6, 0 };
+            for (DWORD band : lightBands)
+            {
+                created = pCreateWindowInBand(dwExStyle, className, L"Haze Unlock Light", dwStyle,
+                                              x, y, w, h, NULL, NULL, hInst, NULL, band);
+                if (created) break;
+            }
+        }
+        if (!created)
+        {
+            created = CreateWindowExW(dwExStyle, className, L"Haze Unlock Light", dwStyle, x, y, w, h,
+                                      NULL, NULL, hInst, NULL);
+        }
+        return created;
+    };
     LogOverlay(L"Overlay window created successfully! HWND=%p at (%d,%d %dx%d)", m_hwnd, posX, posY, winW, winH);
 
     HDC hdcScreen = GetDC(NULL);
@@ -770,6 +877,43 @@ void FaceOverlay::RunAnimation()
         }
         else
         {
+            // Auto-brighten fill light, kept just below the eye.
+            EnterCriticalSection(&m_cs);
+            float lightTarget = (m_bFillLight && GetTickCount() - m_fillLightTick < kFillLightTimeoutMs) ? 1.0f : 0.0f;
+            LeaveCriticalSection(&m_cs);
+            float step = 16.0f / kFillLightFadeMs;
+            if (m_lightAlpha < lightTarget) m_lightAlpha = (m_lightAlpha + step < lightTarget) ? m_lightAlpha + step : lightTarget;
+            else if (m_lightAlpha > lightTarget) m_lightAlpha = (m_lightAlpha - step > lightTarget) ? m_lightAlpha - step : lightTarget;
+            BYTE wantAlpha = (BYTE)(m_lightAlpha * 255.0f + 0.5f);
+
+            if (wantAlpha && !hwndLight && !lightFailed)
+            {
+                int lx = mi.rcMonitor.left, ly = mi.rcMonitor.top;
+                hwndLight = createLayered(lx, ly, monW, monH);
+                if (hwndLight && PaintFillLight(hwndLight, lx, ly, monW, monH))
+                {
+                    LogOverlay(L"Fill light window ready (%dx%d).", monW, monH);
+                }
+                else
+                {
+                    LogOverlay(L"Fill light unavailable (err=%lu); panel brightness only.", GetLastError());
+                    if (hwndLight) DestroyWindow(hwndLight);
+                    hwndLight = NULL;
+                    lightFailed = true;
+                }
+            }
+            if (hwndLight && wantAlpha != lightShown)
+            {
+                BLENDFUNCTION lightBlend = { AC_SRC_OVER, 0, wantAlpha, AC_SRC_ALPHA };
+                UpdateLayeredWindow(hwndLight, NULL, NULL, NULL, NULL, NULL, 0, &lightBlend, ULW_ALPHA);
+                if (!wantAlpha) ShowWindow(hwndLight, SW_HIDE);
+                else if (!lightShown) ShowWindow(hwndLight, SW_SHOWNOACTIVATE);
+                lightShown = wantAlpha;
+            }
+            if (hwndLight && lightShown)
+            {
+                SetWindowPos(hwndLight, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+            }
             SetWindowPos(m_hwnd, HWND_TOPMOST, posX, posY, winW, winH, SWP_NOACTIVATE | SWP_NOREDRAW);
         }
 
@@ -868,6 +1012,12 @@ void FaceOverlay::RunAnimation()
     }
 
     LogOverlay(L"RunAnimation loop exited. Cleaning up.");
+    if (hwndLight)
+    {
+        ShowWindow(hwndLight, SW_HIDE);
+        DestroyWindow(hwndLight);
+        hwndLight = NULL;
+    }
     SelectObject(hdcMem, hOldBitmap);
     DeleteObject(hBitmap);
     DeleteDC(hdcMem);

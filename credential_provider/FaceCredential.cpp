@@ -1142,6 +1142,8 @@ FaceCredential::VerifyOutcome FaceCredential::RequestVerification(VerifyReply* r
             WCHAR text[160] = {0};
             bool low = false;
             if (HazeIpc::JsonGetBool(buffer, "low_light", &low)) m_overlay.SetLowLight(low);
+            bool fill = false;
+            if (m_cpus != CPUS_CREDUI && HazeIpc::JsonGetBool(buffer, "fill_light", &fill)) m_overlay.SetFillLight(fill);
             if (HazeIpc::JsonGetString(buffer, "prompt", text, ARRAYSIZE(text)))
                 m_overlay.SetPrompt(text);
             else if (HazeIpc::JsonGetString(buffer, "status", text, ARRAYSIZE(text)))
@@ -1159,6 +1161,7 @@ FaceCredential::VerifyOutcome FaceCredential::RequestVerification(VerifyReply* r
         HazeIpc::JsonGetAscii(buffer, "status", status, sizeof(status));
         HazeIpc::JsonGetString(buffer, "status_text", reply->statusText, ARRAYSIZE(reply->statusText));
         HazeIpc::JsonGetBool(buffer, "low_light", &reply->lowLight);
+        HazeIpc::JsonGetBool(buffer, "fill_light", &reply->fillLight);
         if (strcmp(status, "verified") == 0)
         {
             if (!HazeIpc::ValidateVerifiedResult(buffer, nonce, m_pszUserSid, GetTickCount64()))
@@ -1393,6 +1396,7 @@ void FaceCredential::DoVerification(LONG generation)
             break;
         }
         m_overlay.SetLowLight(reply.lowLight);
+        m_overlay.SetFillLight(!credUI && reply.fillLight);
         m_overlay.SetPrompt(nullptr);
         DWORD pauseMs = 0;
 

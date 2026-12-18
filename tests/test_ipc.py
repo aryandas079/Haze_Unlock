@@ -290,3 +290,73 @@ def test_status_and_diagnostics_reveal_no_secrets_or_scores(daemon):
 def test_unknown_or_malformed_requests(daemon):
     assert daemon.handle_request(b"{bad", client_is_system=True)["status"] == "error"
     assert daemon.handle_request(b"HELLO", client_is_system=True)["status"] == "error"
+
+
+# --- Auto-brighten in low light ------------------------------------------------------------
+
+class DarkSession(FakeSession):
+    def next_frame(self, after_seq, timeout=0.5):
+        self.seq += 1
+        return Frame(self.seq, time.monotonic(), np.full((48, 64, 3), 30, np.uint8))
+
+
+class DarkCamera(FakeCamera):
+    @contextmanager
+    def lease(self, owner, wait=2.0):
+        self.leases += 1
+        yield DarkSession()
+
+
+def _verify_with_auto_brighten(daemon, enabled, scenario="unlock"):
+    daemon.brightness = mock.Mock()
+    sent = []
+    with mock.patch.object(face_service, "auto_brighten_enabled", return_value=enabled):
+        reply = daemon.handle_request(verify_request(scenario=scenario), client_is_system=True,
+                                      send=lambda m: sent.append(m) or True)
+    return reply, sent
+
+
+def test_auto_brighten_lights_a_dark_lock_screen_and_keeps_it_lit(daemon):
+    daemon.camera = DarkCamera()
+    reply, sent = _verify_with_auto_brighten(daemon, True)
+    assert reply["low_light"] and reply["fill_light"]
+    assert any(m.get("fill_light") for m in sent)
+    daemon.brightness.boost.assert_called_with(face_service.ILLUMINATE_HOLD_S)
+    daemon.brightness.restore.assert_not_called()  # steady between checks, no pulsing
+    assert daemon._illuminating()
+
+
+def test_auto_brighten_off_never_touches_the_screen(daemon):
+    daemon.camera = DarkCamera()
+    reply, sent = _verify_with_auto_brighten(daemon, False)
+    assert reply["low_light"] and not reply["fill_light"]
+    assert not any(m.get("fill_light") for m in sent)
+    daemon.brightness.boost.assert_not_called()
+
+
+def test_a_dark_face_in_a_bright_room_is_low_light(daemon):
+    from types import SimpleNamespace
+    original_feed = ScriptedRun.feed
+
+    def feed(run, image, seq, captured_at):
+        run.last_observation = SimpleNamespace(faces=1, quality=SimpleNamespace(brightness=40.0))
+        return original_feed(run, image, seq, captured_at)
+
+    with mock.patch.object(ScriptedRun, "feed", feed):
+        reply, _ = _verify_with_auto_brighten(daemon, True)  # frames are bright (120)
+    assert reply["low_light"] and reply["fill_light"]
+
+
+def test_bright_lock_screen_is_left_alone(daemon):
+    reply, _ = _verify_with_auto_brighten(daemon, True)
+    assert not reply["low_light"] and not reply["fill_light"]
+    daemon.brightness.boost.assert_not_called()
+
+
+def test_unlock_puts_the_brightness_back_at_once(daemon):
+    daemon.brightness = mock.Mock()
+    daemon._illuminate()
+    assert daemon._illuminating()
+    daemon._end_illumination()
+    assert not daemon._illuminating()
+    daemon.brightness.restore.assert_called_once()
