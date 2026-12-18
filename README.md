@@ -1,4 +1,10 @@
-# Haze Unlock (Face ID on Any Camera)
+<div align="center">
+
+<img src="Desktop/Assets/HazeUnlock.png" alt="Haze Unlock logo" width="120">
+
+# Haze Unlock
+
+**Face unlock for Windows sign-in on any ordinary camera. Offline, fail-closed, open source.**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-0078D6?logo=windows)](https://microsoft.com)
 [![Language](https://img.shields.io/badge/Language-C%2B%2B17%20%7C%20Python%203.10%2B-00599C?logo=c%2B%2B)](https://python.org)
@@ -7,15 +13,52 @@
 [![Security](https://img.shields.io/badge/Security-Fails%20closed%20%C2%B7%20DPAPI%20per%20user-success)](docs/THREAT_MODEL.md)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Privacy](PRIVACY.md) · [Docs](#documentation) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+> **Convenience, not Windows Hello.** Haze Unlock is not certified biometric hardware. After a face match it types your saved PIN and Windows decides whether to sign you in. Keep your PIN or password available, and test new builds in a disposable virtual machine first.
+
 **Haze Unlock** adds camera based face verification to Windows sign-in using a standard RGB laptop or USB webcam. Recognition and anti-spoofing run fully offline. Version 2.0 adds **HazePAD**, a layered presentation attack detection engine, and one decision engine that says no whenever evidence is missing or unclear.
 
-Haze Unlock is a convenience sign-in. It is not Windows Hello and not certified biometric hardware. After a face match it types your saved PIN, and Windows decides whether the sign-in succeeds. Keep your PIN or password available.
-
-Created by **Aryan Das**  
-- GitHub: [@aryandas079](https://github.com/aryandas079) (https://github.com/aryandas079)  
-- LinkedIn: [@iam-aryandas](https://linkedin.com/in/iam-aryandas) (https://linkedin.com/in/iam-aryandas)  
-
 It integrates with Windows sign-in through a native 64-bit C++ Credential Provider. The provider draws an animated eye near the top of the screen, shows what the face check is doing ("Scanning face", "Checking liveness", "Face verified"), and enters the saved PIN on the lock screen after a verified, fresh reply from the face service. Overlay visibility on the native clock page varies with Windows' secure desktop; the PIN page is the fallback.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/home.png" alt="Home: sign-in status checks"><br><sub><b>Home.</b> One glance at profile, credential, service, provider and walk-away guard.</sub></td>
+    <td width="50%"><img src="docs/screenshots/setup.png" alt="Face setup"><br><sub><b>Setup.</b> Seven guided steps, saved PIN and provider install.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings.png" alt="Settings"><br><sub><b>Settings.</b> Auto-lock, sounds, low-light help and accent colour. Changes save automatically.</sub></td>
+    <td><img src="docs/screenshots/security.png" alt="Security and liveness panel"><br><sub><b>Security and liveness.</b> Model checks, profile, attempts and recent results, with no scores shown.</sub></td>
+  </tr>
+</table>
+
+### The Haze animation
+
+<p align="center"><img src="docs/hello_animation.gif" alt="Haze Unlock face animation: a scanning arc spins into a smiling face that winks and says hello" width="360"></p>
+
+The lock-screen overlay is drawn by the native provider (an animated eye plus status such as "Scanning face" and "Face verified"). Windows may show it on the PIN page instead of the clock page.
+
+---
+
+## Quick start
+
+1. **Requirements:** Windows 10/11 64-bit, a standard RGB webcam, Python 3.12 (installed for you by `first_time_setup.bat`) and an administrator account for installation.
+2. **Get it:** `git clone https://github.com/aryandas079/Haze_Unlock.git` then run `first_time_setup.bat` (fresh PC) or `install.bat`.
+3. **Set up in the app:** *Setup → Start setup* (seven prompts), *Save PIN*, then *Install*.
+4. **Try it:** press <kbd>Win</kbd> + <kbd>L</kbd> and look at the camera. Your PIN always still works.
+5. **Remove it:** run `uninstall.bat`.
+
+Full steps are in [Set up Haze in the desktop app](#set-up-haze-in-the-desktop-app) below. Upgrading from 1.x? Read [docs/MIGRATION.md](docs/MIGRATION.md) first.
+
+---
+
+## How it works
+
+Face detection, 478 landmarks, identity matching and anti-spoofing all run locally. One decision engine combines the evidence and says no whenever it is missing or unclear. Only after a verified, fresh, nonce-bound reply does the lock-screen provider type your saved PIN. The flow diagram is under [Security & Privacy Architecture](#security--privacy-architecture), with details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -193,10 +236,7 @@ flowchart TD
 
 ## Contributing
 
-Contributions are welcome. We are actively seeking input from the computer vision and security community to further harden RGB anti-spoofing against high-res phone screen replays.
-
-- Check out the open issue: **[Strengthen Anti-Spoofing Against Phone Screens](https://github.com/aryandas079/Haze_Unlock/issues)**
-- Feel free to submit an issue or open a Pull Request with improvements to the HazePAD layers in `engine/antispoof/`. Include physical test results recorded with `tools/pad_trial.py` where you can.
+Contributions are welcome, especially stronger RGB anti-spoofing against high-resolution phone-screen replays. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Include physical test results recorded with `tools/pad_trial.py` where you can. Need help? See [SUPPORT.md](SUPPORT.md). Security issues go through [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -213,7 +253,7 @@ Haze Unlock/
 │   ├── FaceOverlay.cpp/.h       # Animation, status text and challenge prompts
 │   └── FaceCredentialProvider.dll # Committed 1.x binary: rebuild before use
 ├── Desktop/                     # WinUI desktop app (Settings > Security and liveness in SecurityPanel.cs)
-├── docs/                        # AUDIT, ARCHITECTURE, HAZEPAD, THREAT_MODEL, BENCHMARKS, MIGRATION
+├── docs/                        # AUDIT, ARCHITECTURE, HAZEPAD, THREAT_MODEL, BENCHMARKS, MIGRATION, screenshots/
 ├── engine/
 │   ├── antispoof/               # HazePAD layers: passive_pad, screen_analysis, temporal_pad,
 │   │                            #   challenge, camera_integrity, illumination (experimental, off)
@@ -254,6 +294,11 @@ Haze Unlock/
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Attackers, mitigations and residual risks |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Measured speed and the physical test protocol |
 | [docs/MIGRATION.md](docs/MIGRATION.md) | Upgrading from 1.x, and recovery |
+| [PRIVACY.md](PRIVACY.md) | What data is handled, where it lives, and what never leaves your PC |
+| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities, security model in short |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, rules and the pull request process |
+| [SUPPORT.md](SUPPORT.md) | Where to get help and what to include in an issue |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 
 ---
 
@@ -279,6 +324,6 @@ Get-Content -Path "C:\Users\Public\HazeUnlock.log" -Wait -Tail 30
 
 ---
 
-## License
+## License and privacy
 
-This project is licensed under the Apache License, Version 2.0. See the [LICENSE](LICENSE) file for the full license text.
+Licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE). Data handling is described in [PRIVACY.md](PRIVACY.md).
