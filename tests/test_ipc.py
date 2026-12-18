@@ -168,6 +168,7 @@ def daemon():
         d.integrity = mock.Mock(check=mock.Mock(return_value=CameraTrust("trusted", "cam", "hardware_device")),
                                 last=None)
         d._failure_sound = mock.Mock()
+        d._unlock_sound = mock.Mock()
         ScriptedRun.final_state = State.VERIFIED
         yield d
 
@@ -183,6 +184,31 @@ def test_verified_reply_is_bound_and_carries_secret_only_then(daemon):
     assert reply["status"] == "verified" and reply["pin"] == "482916"
     assert secure_ipc.validate_result(reply, NONCE, USER, reply["issued_tick"] + 10)
     assert "confidence" not in reply
+
+
+def test_the_service_plays_the_unlock_sound_not_the_provider(daemon):
+    # LogonUI closes as Windows unlocks and cut the provider's sound off, so the service plays it.
+    reply = daemon.handle_request(verify_request(), client_is_system=True)
+    assert reply["status"] == "verified" and reply["sound"] == "none"
+    daemon._unlock_sound.assert_called_once()
+    ScriptedRun.final_state = State.REJECTED
+    daemon.handle_request(verify_request(), client_is_system=True)
+    daemon._unlock_sound.assert_called_once()
+
+
+def test_unlock_sound_plays_the_chosen_sound():
+    with mock.patch("service.sound_config.load_sound", return_value=r"C:\Windows\Media\Glow.wav"), \
+            mock.patch("service.sound_config.play_preview") as play, mock.patch.object(face_service, "log_service"):
+        face_service.FaceDaemon._unlock_sound(face_service.FaceDaemon)
+    play.assert_called_once_with(r"C:\Windows\Media\Glow.wav")
+
+
+def test_failure_sound_plays_the_chosen_sound_and_silent_plays_nothing():
+    for choice in (r"C:\Windows\Media\Ding.wav", "none"):
+        with mock.patch("service.sound_config.load_failure_sound", return_value=choice), \
+                mock.patch("service.sound_config.play_preview") as play, mock.patch.object(face_service, "log_service"):
+            face_service.FaceDaemon._failure_sound(face_service.FaceDaemon)
+        play.assert_called_once_with(choice)  # play_preview itself stays silent for "none"
 
 
 @pytest.mark.parametrize("state,status", [(State.REJECTED, "failed"), (State.INCONCLUSIVE, "failed"),
