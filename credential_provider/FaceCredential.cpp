@@ -107,7 +107,9 @@ static bool OnLockScreen()
     static volatile LONG cached = 0;
     ULONGLONG now = GetTickCount64();
     if (checkedAt && now - (ULONGLONG)checkedAt < 300) return cached != 0;
-    bool value = SessionLocked() || IsLockScreenDesktop();  // the second covers the sign-in screen at boot
+    // Windows' own session state only. The Winlogon desktop also hosts User Account Control prompts, so
+    // being on it proves nothing: a face check that outlives the lock must never type into one.
+    bool value = SessionLocked();
     cached = value ? 1 : 0;
     checkedAt = (LONGLONG)now;
     return value;
@@ -145,14 +147,15 @@ static void SendKeyToInputDesktop(WORD vk)
 // character, so it is safe wherever it lands.
 static bool BringUpPinPage(DWORD waitMs)
 {
-    if (IsLockScreenDesktop()) return true;
+    // Never on an unlocked session: the Winlogon desktop also shows UAC prompts.
     if (!SessionLocked()) return false;
+    if (IsLockScreenDesktop()) return true;
     SendKeyToInputDesktop(VK_UP);
     ULONGLONG start = GetTickCount64();
     while (GetTickCount64() - start < waitMs)
     {
         Sleep(50);
-        if (IsLockScreenDesktop())
+        if (SessionLocked() && IsLockScreenDesktop())
         {
             Sleep(250);  // let the PIN box take focus
             return true;
@@ -1429,6 +1432,7 @@ void FaceCredential::DoVerification(LONG generation)
             pauseMs = 3000;
             break;
         }
+
         holdMessage = (outcome == VO_LOCKED_OUT || outcome == VO_SIGNIN_REQUIRED);
 
         if (outcome != VO_VERIFIED)
@@ -1506,7 +1510,7 @@ void FaceCredential::DoVerification(LONG generation)
                 unlocked = true;
                 break;
             }
-            if (!lockScreenRetrySent && (GetTickCount() - startTime >= 1400) && IsLockScreenDesktop())
+            if (!lockScreenRetrySent && (GetTickCount() - startTime >= 1400) && SessionLocked() && IsLockScreenDesktop())
             {
                 // LogonUI can consume the first input while moving focus to the PIN field.
                 lockScreenRetrySent = true;

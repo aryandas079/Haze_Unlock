@@ -58,3 +58,10 @@ Haze Unlock is a **convenience** sign-in. It is not Windows Hello, it is not cer
 
 - Test the credential provider only in a **disposable Windows virtual machine** first. A broken provider can lock you out of sign-in. Keep another way to sign in (PIN, password, or a second admin account) before registering it anywhere.
 - Automated tests prove the logic does what it says. They do not prove spoof resistance. Only physical trials can measure that.
+
+## Lock-screen automation (residual risks)
+
+- The sign-in provider lifts the clock page to the PIN page 3 s after the lock appears and keeps scanning while the session is locked. It only sends keys or types the saved PIN while Windows reports the session as locked, because the Winlogon desktop also hosts UAC prompts.
+- Residual risk: if another account's PIN box has focus (the "Other user" tile), the saved PIN could be typed into that box. This predates 2.0 and the wider scan window makes it more likely. A wrong entry counts toward Windows' own PIN lockout.
+- Unclear face checks (for example in dim light) count toward the retry limit, so continuous scanning can reach the lockout sooner. After the lockouts, a Windows sign-in is required.
+- Lock-screen behaviour has not been tested on a real device or a disposable VM yet.
