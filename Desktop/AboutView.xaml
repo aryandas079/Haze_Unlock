@@ -27,9 +27,10 @@
               BorderThickness="0,0,0,1" BorderBrush="#19000000">
             <Image x:Name="Mark" Width="68" Height="68"/>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                <TextBlock Text="Haze Unlock" FontSize="22" FontWeight="SemiBold"/>
+                <StackPanel x:Name="ProductTitle" Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="Haze Unlock" FontSize="22" FontWeight="SemiBold"/>
+                </StackPanel>
                 <TextBlock x:Name="AboutVersionText" Style="{StaticResource Detail}"/>
-                <TextBlock Text="Face sign-in and walk-away locking for Windows" TextWrapping="Wrap"/>
             </StackPanel>
             <Button Grid.Column="2" Click="OpenExternalUrl_Click" Tag="https://github.com/aryandas079/Haze_Unlock">
                 <StackPanel Orientation="Horizontal" Spacing="8">

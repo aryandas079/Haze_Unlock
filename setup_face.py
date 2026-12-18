@@ -88,6 +88,25 @@ def draw_hud(frame, face, step_info, current_in_step, total_samples, total_neede
         cv2.putText(frame, "Align your face in the camera view...", (20, h - 16),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 165, 255), 1)
 
+def open_camera(index=0):
+    """Same open logic as Desktop\\camera.py: DirectShow first, then Media Foundation, then a warm-up."""
+    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+    if not cap.isOpened():
+        cap.release()
+        cap = cv2.VideoCapture(index, cv2.CAP_MSMF)
+    if not cap.isOpened():
+        cap.release()
+        return None
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    # Let auto-exposure settle so the first frames are not black.
+    for _ in range(15):
+        cap.read()
+    return cap
+
+
 def main():
     print_header()
     username = getpass.getuser()
@@ -107,21 +126,10 @@ def main():
         engine = FaceEngine()
 
         print("[*] Opening camera...")
-        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(0, cv2.CAP_MSMF)
-        if not cap.isOpened():
+        cap = open_camera(0)
+        if cap is None:
             print("[!] ERROR: Could not access webcam. Make sure no other app is using it.")
             return 1
-
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-
-        # Discard initial dark sensor frames
-        for _ in range(3):
-            cap.read()
 
         window_title = "Haze Unlock - Face Setup"
         cv2.namedWindow(window_title, cv2.WINDOW_AUTOSIZE)
@@ -140,6 +148,16 @@ def main():
                 ret, frame = cap.read()
                 if not ret:
                     time.sleep(0.01)
+                    continue
+
+                # A dark frame means the camera is still warming up; say so instead of "Align your face".
+                if float(frame.mean()) < 8:
+                    cv2.putText(frame, "Camera warming up...", (20, 40),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                    cv2.imshow(window_title, frame)
+                    if cv2.waitKey(1) & 0xFF in (27, ord('q')):
+                        print("\n[!] Setup cancelled by user.")
+                        return 1
                     continue
 
                 current_step = STEPS[step_idx]

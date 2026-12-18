@@ -12,6 +12,8 @@ import time
 import json
 import subprocess
 import threading
+import win32api
+import win32con
 import win32pipe
 import win32file
 import win32security
@@ -27,10 +29,12 @@ if BASE_DIR not in sys.path:
 
 from engine.face_engine import FaceEngine
 from engine.storage import load_profile, load_credentials
-from service.presence_config import CHECK_INTERVAL, label, load_timeout, max_missed_checks
+from service.presence_config import camera_index, desktop_camera_active, auto_brighten_enabled, CHECK_INTERVAL, label, load_timeout, max_missed_checks
 
 PIPE_NAME = r"\\.\pipe\HazeUnlockPipe"
 LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
+# Gamma 0.5 lift used for dark lock-screen frames when Auto-brighten is on.
+_LIFT_LUT = np.array([min(255, int(round(255 * ((i / 255.0) ** 0.5)))) for i in range(256)], dtype=np.uint8)
 MIN_LIVENESS_FRAMES = 2
 
 def log_service(msg):
@@ -44,15 +48,35 @@ def log_service(msg):
         pass
 
 def get_pipe_security_attributes():
-    """Create Security Attributes with NULL DACL so SYSTEM (LogonUI) and all users can access the pipe."""
+    # Only the daemon owner and Windows sign-in need this local pipe.
     sa = win32security.SECURITY_ATTRIBUTES()
-    sa.bInheritHandle = True
-    sd = win32security.SECURITY_DESCRIPTOR()
-    sd.Initialize()
-    # NULL DACL = Full access to Everyone and SYSTEM
-    sd.SetSecurityDescriptorDacl(True, None, False)
-    sa.SECURITY_DESCRIPTOR = sd
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
+        owner = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    finally:
+        token.Close()
+    sid = win32security.ConvertSidToStringSid(owner)
+    sa.SECURITY_DESCRIPTOR = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+        f"D:(A;;GA;;;SY)(A;;GA;;;{sid})", win32security.SDDL_REVISION_1)
     return sa
+
+
+def system_client(pipe):
+    # The desktop app can check status, but only Windows can request a sign-in.
+    try:
+        win32security.ImpersonateNamedPipeClient(pipe)
+        try:
+            token = win32security.OpenThreadToken(win32api.GetCurrentThread(), win32con.TOKEN_QUERY, True)
+            try:
+                sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+                return win32security.ConvertSidToStringSid(sid) == "S-1-5-18"
+            finally:
+                token.Close()
+        finally:
+            win32security.RevertToSelf()
+    except pywintypes.error:
+        return False
+
 
 class FaceDaemon:
     def __init__(self, camera_index=0):
@@ -204,7 +228,7 @@ class FaceDaemon:
                     absence_start = None
                     continue
 
-                if self.presence_timeout is None:
+                if self.presence_timeout is None or desktop_camera_active():
                     absence_start = None
                     continue
                 if self._is_locked():
@@ -358,6 +382,11 @@ class FaceDaemon:
                     frames_tested += 1
                     gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                     mean_luminance = float(np.mean(gray_frame))
+                    # Auto-brighten (lock screen, opt-in): lift a dark frame before detection so the face can be seen.
+                    if is_lock_screen and mean_luminance < 60.0 and auto_brighten_enabled():
+                        frame = cv2.LUT(frame, _LIFT_LUT)
+                        gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                        mean_luminance = float(np.mean(gray_frame))
                     face_luminance = mean_luminance
 
                     face, status = self.engine.detect_face(frame)
@@ -370,7 +399,7 @@ class FaceDaemon:
 
                     if mean_luminance < 85.0 or face_luminance < 85.0:
                         detected_low_light = True
-                        if is_lock_screen and not boosted:
+                        if is_lock_screen and not boosted and auto_brighten_enabled():
                             boosted = self.brightness.boost()
                             if boosted:
                                 log_service(
@@ -472,7 +501,7 @@ class FaceDaemon:
         try:
             result, data = win32file.ReadFile(h_pipe, 4096)
             cmd_str = data.decode('utf-8').strip()
-            log_service(f"Pipe received command: {cmd_str}")
+
 
             response = {}
             if cmd_str == "PING":
@@ -481,12 +510,24 @@ class FaceDaemon:
                 has_prof = self.profile is not None
                 response = {
                     "status": "ready" if has_prof else "unconfigured",
+                    "guard": True,
                     "user": self.profile["username"] if has_prof else None
                 }
+            elif cmd_str in ("VERIFY", "VERIFY_LOCKSCREEN") and not system_client(h_pipe):
+                response = {"status": "access_denied"}
             elif cmd_str in ("VERIFY", "VERIFY_LOCKSCREEN"):
                 log_service(f"Lock screen requested face verification ({cmd_str})...")
                 response = self.verify_current_face(timeout_sec=2.5, is_lock_screen=True)
                 log_service(f"Verification outcome: status={response.get('status')}")
+                if response.get("status") != "verified":
+                    # Failure sound: same playback code as the Settings preview (winsound, asynchronous).
+                    from service.sound_config import load_failure_sound, play_preview
+                    failure_sound = load_failure_sound()
+                    response["failure_sound"] = failure_sound
+                    try:
+                        play_preview(failure_sound)
+                    except Exception as exc:
+                        log_service(f"Failure sound could not play: {exc}")
             elif cmd_str.startswith("SET_TIMEOUT"):
                 parts = cmd_str.split(None, 1)
                 sec_val = None
@@ -523,6 +564,7 @@ class FaceDaemon:
 
             res_bytes = (json.dumps(response) + "\n").encode('utf-8')
             win32file.WriteFile(h_pipe, res_bytes)
+            win32file.FlushFileBuffers(h_pipe)
         except Exception as e:
             log_service(f"Error handling pipe client: {e}")
         finally:
@@ -546,7 +588,7 @@ class FaceDaemon:
                 h_pipe = win32pipe.CreateNamedPipe(
                     PIPE_NAME,
                     win32pipe.PIPE_ACCESS_DUPLEX,
-                    win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
+                    win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT | 0x8,  # PIPE_REJECT_REMOTE_CLIENTS
                     win32pipe.PIPE_UNLIMITED_INSTANCES,
                     65536,
                     65536,
@@ -594,6 +636,6 @@ if __name__ == "__main__":
     _daemon_mutex = acquire_daemon_instance()
     if _daemon_mutex is None:
         sys.exit(0)
-    idx = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    idx = int(sys.argv[1]) if len(sys.argv) > 1 else camera_index()
     daemon = FaceDaemon(idx)
     daemon.run_server()

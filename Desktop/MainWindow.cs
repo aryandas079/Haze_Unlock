@@ -22,7 +22,6 @@ public sealed partial class MainWindow : Window
     static readonly (string Label, int? Seconds)[] times = [
         ("30 seconds",30), ("1 minute",60), ("2 minutes",120), ("5 minutes",300),
         ("10 minutes",600), ("30 minutes",1800), ("1 hour",3600), ("Never",null)];
-    static readonly string[] sounds = ["Default chime", "Windows Unlock", "Windows Notify", "Chimes", "Chord", "Ding", "Tada", "Silent", "Custom WAV"];
 
     System.Action? resizePreview;
     readonly StackPanel body = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(40, 36, 40, 32) };
@@ -116,7 +115,13 @@ public sealed partial class MainWindow : Window
         root.RequestedTheme = ElementTheme.Light;
         Content = root;
         timer.Tick += async (_, _) => await Refresh();
-        Closed += (_, _) => { timer.Stop(); StopCamera(); };
+        AppWindow.Closing += (_, e) =>
+        {
+            if (!managing) return;
+            e.Cancel = true;
+            notice.Message = "Please wait for setup to finish before closing Haze.";
+        };
+        Closed += (_, _) => { timer.Stop(); StopCamera(true); };
         Select(0);
         timer.Start();
     }
@@ -209,8 +214,17 @@ public sealed partial class MainWindow : Window
             notice.IsOpen = false;
             button.IsEnabled = false;
             try { await action(); }
-            catch (Exception ex) { Notify(ex.Message, true); }
-            finally { button.IsEnabled = true; }
+            catch (Exception ex)
+            {
+                // The notice sits at the top of the page; bring it into view so the error is never hidden.
+                Notify(ex.Message, true);
+                scroll.ChangeView(0, 0, null, true);
+            }
+            finally
+            {
+                button.IsEnabled = true;
+                if (tab == 1 && camera == null) updateGuide?.Invoke();
+            }
         };
         return button;
     }
@@ -220,12 +234,30 @@ public sealed partial class MainWindow : Window
         notice.Severity = error ? InfoBarSeverity.Error : InfoBarSeverity.Success;
         notice.Message = message;
         notice.IsOpen = true;
+        scroll.ChangeView(0, 0, null, true);
     }
+
+    Button? prepareButton;
 
     StackPanel Masthead(int index)
     {
         var title = Label(index == 0 ? "Home" : pages[index], 26, true);
         var panel = Stack(title);
+        if (index == 1)
+        {
+            var header = new Grid();
+            panel.Children.Clear();
+            header.Children.Add(title);
+            prepareButton = ButtonFor("Prepare components", Prepare);
+            prepareButton.Background = Palette.ClearBrush();
+            var reset = ButtonFor("Start over", ResetSetup);
+            reset.Content = Actions(Icon("\uE72C",14), Label("Start over"));
+            ToolTipService.SetToolTip(reset, "Set up from the beginning");
+            var tools = Actions(prepareButton, reset);
+            tools.HorizontalAlignment = HorizontalAlignment.Right;
+            header.Children.Add(tools);
+            panel.Children.Add(header);
+        }
         panel.Margin = new Thickness(0,0,0,20);
         return panel;
     }
@@ -235,6 +267,8 @@ public sealed partial class MainWindow : Window
         if (tab == index) return;
         StopCamera();
         tab = index;
+        updateGuide = null;
+        startEnrollment = null;
         resizePreview = null;
         body.Children.Clear();
         notice.IsOpen = false;
@@ -262,20 +296,37 @@ public sealed partial class MainWindow : Window
         return Task.CompletedTask;
     }
 
-    async Task<bool> Confirm(string title, string text, string action)
+    async Task<bool> Confirm(string title, string text, string action, string? details = null)
     {
-        var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = title, Content = text,
-            PrimaryButtonText = action, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        // If the dialog cannot be created or shown, say so on the page instead of leaving the button waiting.
+        try
+        {
+            var dialog = new ContentDialog { XamlRoot = Content?.XamlRoot ?? throw new InvalidOperationException("The window is not ready yet. Try again."),
+                Title = details == null ? title : WithInfo(title, details, 19), Content = text,
+                PrimaryButtonText = action, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Notify("Could not open the confirmation: " + ex.Message, true);
+            scroll.ChangeView(0, 0, null, true);
+            return false;
+        }
     }
 
-    void StopCamera()
+    void StopCamera(bool closing = false)
     {
         var process = camera;
         camera = null;
         if (process == null) return;
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        catch (InvalidOperationException) { }
+        void StopWorker()
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        if (closing) StopWorker();
+        else _ = Task.Run(StopWorker);
     }
 
     void CameraPage(bool enroll)
@@ -289,7 +340,8 @@ public sealed partial class MainWindow : Window
             CornerRadius = new CornerRadius(enroll ? 150 : 28), Background = new SolidColorBrush(Colors.Black) };
         surface.Children.Add(video);
         Action<double,int>? updateSetup = null;
-        var number = new NumberBox { Minimum = 0, Maximum = 15, Value = 0, Width = 120,
+        Action<bool>? showCapture = null;
+        var number = enroll ? null : new NumberBox { Minimum = 0, Maximum = 15, Value = CameraIndex, Width = 120,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var stop = ButtonFor("Stop", () => { StopCamera(); return Task.CompletedTask; });
         stop.IsEnabled = false;
@@ -301,28 +353,39 @@ public sealed partial class MainWindow : Window
             return Task.CompletedTask;
         });
         photo.IsEnabled = false;
-        Soft(number);
+        if (number != null) Soft(number);
         Button start = null!, test = null!;
         start = ButtonFor(enroll ? "Start setup" : "Start camera", () => Run(enroll ? "enroll" : "preview"), true);
         test = ButtonFor("Test face", () => Run("test"));
         async Task Run(string mode)
         {
-            if (camera != null) return;
+            if (camera != null || managing) return;
+            if (!File.Exists(Python)) throw new IOException("Choose Prepare components in Setup to install the camera tools.");
             if (enroll && File.Exists(FileAt(@"data\face_profile.enc")) &&
                 !await Confirm("Replace your face profile?", "Your new profile will be saved after all seven steps are complete.", "Continue")) return;
-            if (!double.IsFinite(number.Value) || number.Value != Math.Truncate(number.Value))
+            double selected = number?.Value ?? CameraIndex;
+            if (!double.IsFinite(selected) || selected != Math.Truncate(selected))
                 throw new ArgumentException("Choose a whole camera number.");
+            var index = (int)selected;
+            using var lease = new Mutex(false, @"Global\HazeUnlockCamera", out bool available);
+            if (!available) throw new IOException("Another Haze window is using the camera.");
+            if (Mutex.TryOpenExisting(@"Local\HazeUnlockSetup", out var setup))
+            {
+                setup.Dispose();
+                throw new IOException("Wait for setup to finish before using the camera.");
+            }
             var info = new ProcessStartInfo(Python) { WorkingDirectory = Root, CreateNoWindow = true,
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            info.Environment["PYTHONUTF8"] = "1";
             info.ArgumentList.Add(FileAt(@"Desktop\camera.py"));
             info.ArgumentList.Add(mode);
-            info.ArgumentList.Add(((int)number.Value).ToString());
+            info.ArgumentList.Add(index.ToString());
             info.ArgumentList.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Haze Unlock"));
             using var process = Process.Start(info)!;
             camera = process;
             var errors = process.StandardError.ReadToEndAsync();
             stop.IsEnabled = true;
-            number.IsEnabled = false;
+            if (number != null) number.IsEnabled = false;
             start.IsEnabled = test.IsEnabled = false;
             photo.IsEnabled = mode == "preview";
             message.Text = "Starting camera…";
@@ -330,31 +393,12 @@ public sealed partial class MainWindow : Window
             bool done = false;
             try
             {
-                // A dedicated thread reads the camera's JSON lines; the UI loop takes them one at a time.
-                var lines = new System.Collections.Concurrent.BlockingCollection<string>();
-                _ = Task.Run(() =>
-                {
-                    string? text;
-                    while ((text = process.StandardOutput.ReadLine()) != null) lines.Add(text);
-                    lines.CompleteAdding();
-                });
-                // If the camera sends nothing for 20 seconds (for example, the walk-away guard holds it), stop and say so.
-                var lastLine = DateTime.UtcNow;
-                string? NextLine()
-                {
-                    while (true)
-                    {
-                        if (lines.TryTake(out var next, 200)) { lastLine = DateTime.UtcNow; return next; }
-                        if (lines.IsCompleted) return null;
-                        if (DateTime.UtcNow - lastLine > TimeSpan.FromSeconds(20))
-                            throw new TimeoutException("The camera did not send a picture. Another app or the walk-away guard may be using it.");
-                    }
-                }
-                while (camera == process && await Task.Run(NextLine) is string line)
+                showCapture?.Invoke(true);
+                await foreach (var data in CameraFrames(process))
                 {
                     if (camera != process) break;
-                    var data = JsonNode.Parse(line)!;
-                    message.Text = data["message"]!.ToString();
+                    var text = data["message"]!.ToString();
+                    if (message.Text != text) message.Text = text;
                     updateSetup?.Invoke(data["progress"]!.GetValue<double>(), data["step"]?.GetValue<int>() ?? 0);
                     done = data["done"]!.GetValue<bool>();
                     if (data["image"] is JsonNode image)
@@ -364,36 +408,56 @@ public sealed partial class MainWindow : Window
                         stream.Seek(0);
                         var bitmap = new BitmapImage();
                         await bitmap.SetSourceAsync(stream);
-                        video.Source = bitmap;
+                        if (camera == process) video.Source = bitmap;
                     }
                 }
                 await process.WaitForExitAsync();
                 await errors;
-                if (enroll && done && process.ExitCode == 0 && camera == process)
+                if (camera != process) { message.Text = "Camera stopped"; updateSetup?.Invoke(0,0); return; }
+                if (!done || process.ExitCode != 0)
+                    throw new IOException(done ? message.Text : "Camera stopped unexpectedly. Check camera access and the selected device.");
+                if (enroll)
                 {
-                    // The service only reads the profile at startup, so reload it now.
-                    try { await RestartService(); message.Text = "Face profile saved and active."; }
-                    catch (Exception ex) { message.Text = "Face profile saved. Restart the face service: " + ex.Message; }
+                    SaveCamera(index);
+                    lease.Dispose();
+                    video.Source = null;
+                    stop.Visibility = Visibility.Collapsed;
+                    message.Text = "Capture complete";
+                    await PlayFaceFinish(surface, () => camera == process, message);
+                    if (camera != process) return;
+                    camera = null;
+                    showCapture?.Invoke(false);
+                    await FaceSaved();
                 }
-                if (camera == process && !done) message.Text = "Camera unavailable. Check your Python installation and camera permissions.";
-                if (camera != process) { message.Text = "Camera stopped"; updateSetup?.Invoke(0,0); }
             }
+            catch (TimeoutException) when (camera == process)
+            {
+                message.Text = "Camera timed out.";
+                throw new IOException("The camera did not respond. Close other camera apps and check camera permissions.");
+            }
+            catch (Exception) when (camera != process && !done) { message.Text = "Camera stopped"; }
             finally
             {
-                if (camera == process) StopCamera();
+                if (camera == process)
+                {
+                    camera = null;
+                    if (!process.HasExited) await Task.Run(() => process.Kill(true));
+                }
                 video.Source = null;
                 stop.IsEnabled = false;
                 start.IsEnabled = test.IsEnabled = true;
-                number.IsEnabled = true;
+                if (number != null) number.IsEnabled = true;
+                showCapture?.Invoke(false);
                 photo.IsEnabled = false;
             }
         }
         if (!enroll)
         {
-            BuildCameraStudio(surface, message, number, start, stop, photo, test);
+            BuildCameraStudio(surface, message, number!, start, stop, photo, test);
             return;
         }
-        updateSetup = BuildSetup(surface, message, number, start, stop);
+        startEnrollment = () => Run("enroll");
+        (updateSetup, showCapture) = BuildSetup(surface, message, start, stop);
     }
 
     Button Link(string caption, string uri) => ButtonFor(caption, async () =>
@@ -409,7 +473,7 @@ public sealed partial class MainWindow : Window
             throw new InvalidOperationException("The face service is already responding.");
         if (script == @"service\presence_service.py" && GuardRunning())
             throw new InvalidOperationException("The guard is already running.");
-        using var process = Start(background ? FileAt(@".venv\Scripts\pythonw.exe") : Python, script);
+        using var process = Start(FileAt(@".venv\Scripts\pythonw.exe"), $"\"{FileAt(script)}\"");
         if (background)
         {
             await Task.Delay(1500);
@@ -423,238 +487,28 @@ public sealed partial class MainWindow : Window
         }
     });
 
-    Button Installer(bool remove) => ButtonFor(remove ? "Uninstall" : "Install", async () =>
-    {
-        if (camera != null) throw new InvalidOperationException("Stop the camera first.");
-        if (!await Confirm(remove ? "Uninstall Haze Unlock?" : "Run the project installer?",
-            remove ? "This can remove the face profile, saved credential, services and sign-in provider." :
-            "The installer requests administrator access and walks you through enrollment and sign-in integration.",
-            remove ? "Uninstall" : "Install")) return;
-        using var process = Start("cmd.exe", remove ? "/c uninstall.bat" : "/c install.bat", true);
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0) Notify("Setup exited with code " + process.ExitCode, true);
-    });
-
-    Button Registration(bool remove) => ButtonFor(remove ? "Unregister" : "Register", async () =>
-    {
-        var dll = FileAt(@"credential_provider\FaceCredentialProvider.dll");
-        if (!File.Exists(dll)) throw new FileNotFoundException("The provider DLL is missing.");
-        if (!await Confirm("Change Windows sign-in integration?", "Windows will request administrator access to update the face provider.", "Continue")) return;
-        using var process = Start(Path.Combine(Environment.SystemDirectory, "regsvr32.exe"),
-            (remove ? "/u " : "") + "/s \"" + dll + "\"", true);
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0 || Registered() == remove) throw new IOException("Registration change failed.");
-        Notify(remove ? "Provider unregistered." : "Provider registered.");
-    });
-
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool PlaySound(string? path, IntPtr module, uint flags);
-
-    void Preferences()
-    {
-        var config = Settings();
-        int? seconds = config.ContainsKey("timeout_seconds") ? config["timeout_seconds"]?.GetValue<int>() : 30;
-        var options = times.ToList();
-        if (!options.Any(t => t.Seconds == seconds)) options.Add(($"{seconds} seconds", seconds));
-        var timeout = new ComboBox { ItemsSource = options.Select(t => t.Label).ToList(),
-            SelectedIndex = options.FindIndex(t => t.Seconds == seconds), Width = 170 };
-        var media = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media");
-        string[] values = ["default", .. sounds.Skip(1).Take(6).Select(s => Path.Combine(media, s + ".wav")), "none"];
-        string saved = config["sound"]?.ToString() ?? "default";
-        int selected = Array.FindIndex(values, v => v.Equals(saved, StringComparison.OrdinalIgnoreCase));
-        var sound = new ComboBox { ItemsSource = sounds, SelectedIndex = selected < 0 ? 8 : selected, Width = 190 };
-        var custom = new TextBox { Text = selected < 0 ? saved : "", PlaceholderText = "Choose a WAV file", Width = 170 };
-        var browse = ButtonFor("Browse", async () =>
-        {
-            var picker = new FileOpenPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            picker.FileTypeFilter.Add(".wav");
-            var file = await picker.PickSingleFileAsync();
-            if (file != null) custom.Text = file.Path;
-        });
-        custom.Width = double.NaN;
-        var customRow = Pair(custom, browse);
-        customRow.Margin = new Thickness(0, 4, 0, 0);
-        void UpdateCustom() => customRow.Visibility = sound.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
-        sound.SelectionChanged += (_, _) => UpdateCustom();
-        UpdateCustom();
-        string Choice()
-        {
-            var value = sound.SelectedIndex == 8 ? custom.Text.Trim() : values[sound.SelectedIndex];
-            if (value != "default" && value != "none" &&
-                (!Path.IsPathFullyQualified(value) || !value.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) || !File.Exists(value)))
-                throw new IOException("Choose an available WAV file.");
-            return value;
-        }
-        Soft(timeout); Soft(sound); Soft(custom);
-        var accentPicker = new ColorPicker { Color = Palette.Accent, IsAlphaEnabled = false,
-            IsMoreButtonVisible = false, IsColorChannelTextInputVisible = false, IsHexInputVisible = true, Width = 300 };
-        var save = ButtonFor("Save settings", async () =>
-        {
-            var choice = Choice();
-            var delay = options[timeout.SelectedIndex].Seconds;
-            Palette.Save(accentPicker.Color);
-            Save(delay, choice);
-            bool live = await SendCommand("SET_TIMEOUT " + (delay?.ToString() ?? "never")) != null;
-            if (tab != 3) return;
-            tab = -1;
-            Select(3);
-            Notify(live ? "Settings saved and applied." : "Settings saved. They apply when the face service starts.");
-        }, true);
-        var header = new Grid { Margin = new Thickness(0,0,0,16) };
-        header.Children.Add(Label("Settings",26,true));
-        save.Content = Actions(Icon("\uE74E",15), Label("Save settings",14,true));
-        save.HorizontalAlignment = HorizontalAlignment.Right;
-        header.Children.Add(save);
-        body.Children.Insert(0, header);
-
-        static Border Panel(UIElement content) => new() {
-            Child = content, Background = Palette.PaperBrush(), CornerRadius = new CornerRadius(6), BorderBrush = Palette.SurfaceBrush(), BorderThickness = new Thickness(1),
-            Padding = new Thickness(16)
-        };
-        static StackPanel Caption(string glyph,string text)
-        {
-            return Actions(Icon(glyph,16), Label(text,16,true));
-        }
-        static Grid Pair(FrameworkElement left, FrameworkElement right)
-        {
-            var grid = new Grid { ColumnSpacing = 8 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(right,1);
-            grid.Children.Add(left);
-            grid.Children.Add(right);
-            return grid;
-        }
-        var play = ButtonFor("Preview", () =>
-        {
-            var value = Choice();
-            if (value == "default") value = FileAt(@"assets\hello_verified.wav");
-            if (!PlaySound(value == "none" ? null : value, IntPtr.Zero, 0x20003) && value != "none")
-                throw new IOException("Could not play that sound.");
-            return Task.CompletedTask;
-        });
-        play.Content = Actions(Icon("\uE768",12), Label("Play",13));
-        play.IsEnabled = sound.SelectedIndex != 7;
-        sound.SelectionChanged += (_,_) => play.IsEnabled = sound.SelectedIndex != 7;
-        ToolTipService.SetToolTip(play, "Preview unlock sound");
-        foreach (var combo in new[] { timeout, sound })
-        {
-            combo.Width = double.NaN;
-            combo.MinHeight = 38;
-            combo.CornerRadius = new CornerRadius(5);
-            combo.Background = Palette.PaperBrush();
-            combo.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(48,0,0,0));
-            combo.HorizontalAlignment = HorizontalAlignment.Stretch;
-        }
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(timeout, "Lock Windows after you leave");
-        var lockGroup = Stack(Label("Lock Windows after you leave",14,true), timeout);
-        play.MinHeight = 38;
-        var soundGroup = Stack(Label("Unlock sound",14,true), Pair(sound, play), customRow);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sound, "Unlock sound");
-        var security = Stack(Caption("\uE72E","Lock and unlock"), lockGroup, soundGroup);
-        security.Spacing = 18;
-
-        var tint = Palette.AccentBrush();
-        var hex = Label("",13);
-        var accentTitle = Label("Accent colour",15,true);
-        var sample = new Border { CornerRadius = new CornerRadius(5), Background = tint,
-            Padding = new Thickness(14,12,14,12), Child = Pair(accentTitle,hex) };
-        var swatches = new Grid();
-        var presets = new[] { Palette.DefaultAccent, Windows.UI.Color.FromArgb(255,18,139,143),
-            Colors.RoyalBlue, Colors.SlateBlue, Colors.MediumVioletRed, Colors.Chocolate, Colors.DimGray };
-        void UpdateAccent()
-        {
-            var c = accentPicker.Color;
-            tint.Color = c;
-            static double Linear(double channel) => channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4);
-            var luminance = .2126 * Linear(c.R / 255d) + .7152 * Linear(c.G / 255d) + .0722 * Linear(c.B / 255d);
-            accentTitle.Foreground = hex.Foreground = luminance > .179 ? Palette.InkBrush() : Palette.PaperBrush();
-            hex.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-            foreach (Button b in swatches.Children)
-                b.Content = c.Equals(b.Tag) ? Icon("\uE73E",14) : null;
-        }
-        foreach (var color in presets)
-        {
-            var brush = new SolidColorBrush(color);
-            var b = new Button { Width = 28, Height = 28, MinWidth = 0, MinHeight = 0,
-                CornerRadius = new CornerRadius(5), Padding = new Thickness(0), Background = brush,
-                BorderThickness = new Thickness(0), Foreground = Palette.PaperBrush(), Tag = color };
-            var code = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-            ToolTipService.SetToolTip(b, code);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Accent " + code);
-            b.Click += (_,_) => accentPicker.Color = color;
-            b.HorizontalAlignment = HorizontalAlignment.Center;
-            swatches.ColumnDefinitions.Add(new ColumnDefinition());
-            Grid.SetColumn(b, swatches.Children.Count);
-            swatches.Children.Add(b);
-        }
-        accentPicker.ColorChanged += (_,_) => UpdateAccent();
-        UpdateAccent();
-        var choose = new Button { Content = Actions(Icon("\uE790"),Label("Custom colour")), CornerRadius = new CornerRadius(5),
-            Flyout = new Flyout { Content = accentPicker } };
-        var reset = ButtonFor("Reset", () => { accentPicker.Color = Palette.DefaultAccent; return Task.CompletedTask; });
-        reset.Content = Actions(Icon("\uE72C",13), Label("Reset"));
-        reset.Background = Palette.ClearBrush();
-        var appearance = Stack(Caption("\uE771","Appearance"), sample, swatches, Pair(choose,reset));
-        appearance.Spacing = 14;
-        var cards = new Grid { ColumnSpacing = 16 };
-        cards.ColumnDefinitions.Add(new ColumnDefinition());
-        cards.ColumnDefinitions.Add(new ColumnDefinition());
-        var right = Panel(appearance);
-        Grid.SetColumn(right,1);
-        cards.Children.Add(Panel(security));
-        cards.Children.Add(right);
-        body.Children.Add(cards);
-
-        var heading = Label("Windows integration",17,true);
-        heading.Margin = new Thickness(0,18,0,10);
-        body.Children.Add(heading);
-        static Grid Integration(string glyph, string name, string note, Button action)
-        {
-            action.MinWidth = 110;
-            var description = Label(note,13);
-            description.Opacity = .7;
-            var text = Stack(Label(name,14,true), description);
-            text.Spacing = 2;
-            var icon = new Border { Width = 34, Height = 34, Background = Palette.ClearBrush(),
-                CornerRadius = new CornerRadius(10), Child = Icon(glyph) };
-            return Pair(Actions(icon,text),action);
-        }
-        var windows = Stack(
-            Integration("\uE91B","Lock screen and Spotlight","Choose your wallpaper and widgets in Windows.", Link("Personalize","ms-settings:lockscreen")),
-            new Border { Height = 1, Background = Palette.SurfaceBrush(), Margin = new Thickness(0,4,0,4) },
-            Integration("\uE7F4","Sign-in animation","See the animation used during face verification.", Tool("Preview",@"ui\show_hello.py")));
-        body.Children.Add(Panel(windows));
-        var tools = Stack(
-            Pair(Label("Background services",14,true), Actions(ButtonFor("Restart face service", RestartService), Tool("Start guard", @"service\presence_service.py", true))),
-            Pair(Label("Credential provider",14,true), Actions(Registration(false), Registration(true))),
-            Pair(Label("Installation",14,true), Actions(Installer(false), Installer(true))));
-        tools.Spacing = 12;
-        body.Children.Add(new Expander { Header = Actions(Icon("\uE713"), Label("Advanced",14,true), new TextBlock {
-                Text = "Services and installation", FontSize = 13, Opacity = .65, VerticalAlignment = VerticalAlignment.Center }),
-            Content = tools, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0,12,0,0), CornerRadius = new CornerRadius(5), Background = Palette.PaperBrush() });
-
-    }
 
     // Stops the running face service, if any, and starts it again so it loads the saved profile.
     async Task RestartService()
     {
         var pythonw = FileAt(@".venv\Scripts\pythonw.exe");
         if (!File.Exists(pythonw)) throw new FileNotFoundException("Run the installer to prepare Python first.");
-        if (await SendCommand("RESTART") != null)
-            for (int i = 0; i < 20 && await Status() != "Offline"; i++) await Task.Delay(250);
-        using var process = Start(pythonw, @"service\face_service.py");
+        if (camera != null) throw new IOException("Stop the camera first.");
+        await SendCommand("RESTART", 350);
+        for (int i = 0; i < 12 && await Status(150) != "Offline"; i++) await Task.Delay(150);
+        using var process = Start(pythonw, $"\"{FileAt(@"service\face_service.py")}\"");
         // Loading the face models takes several seconds, so wait for the pipe instead of a fixed delay.
         string state = "Offline";
-        for (int i = 0; i < 40 && state == "Offline" && !process.HasExited; i++)
+        for (int i = 0; i < 30 && state == "Offline" && !process.HasExited; i++)
         {
-            await Task.Delay(500);
-            state = await Status();
+            await Task.Delay(400);
+            state = await Status(250);
         }
         if (process.HasExited) throw new IOException("The service exited. Check the installation.");
         if (state == "Offline") throw new IOException("The face service did not start within 20 seconds. Open the service log.");
+        if (state != "Running") throw new IOException($"Face service status is {state}. Check your profile in Setup.");
         Notify("Face service restarted with the saved profile.");
     }
 
