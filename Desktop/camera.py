@@ -2,8 +2,8 @@
 
 Modes:
   preview  general-purpose live camera; writes a photo when data\\capture.request appears
-  test     live face check against the enrolled profile
-  enroll   seven-step face capture; only a completed run writes a profile
+  test     live HazePAD verification against the enrolled profile (diagnostic only)
+  enroll   seven-step, liveness-gated face capture; only a completed run writes a profile
 """
 import base64
 import contextlib
@@ -153,61 +153,105 @@ class FaceGuide:
 
 
 class Analysis:
-    """One worker owns the models. The preview never queues work behind inference."""
+    """One worker owns the models. The preview never queues work behind inference.
 
-    def __init__(self, mode):
-        from setup_face import STEPS
+    test    repeated HazePAD verification attempts (the same VerificationRun the lock screen
+            uses); each result stays on screen briefly, then a new attempt starts.
+    enroll  guided, liveness-gated enrolment (engine/enrollment.py); only a completed,
+            consistent and live run replaces the profile, atomically.
+    """
+
+    RESULT_HOLD_S = 2.0
+
+    def __init__(self, mode, index=0):
+        from engine.enrollment import ENROLL_STEPS, EnrollmentSession
         from engine.face_engine import FaceEngine
         from engine.storage import load_profile
-        self.steps = STEPS
+        self.mode = mode
+        self.camera_index = index
+        self.steps = ENROLL_STEPS
+        self.target = sum(step.target for step in ENROLL_STEPS)
         self.profile = load_profile() if mode == "test" else None
         if mode == "test" and not self.profile:
             raise ValueError("Set up your face first.")
         self.engine = FaceEngine()
-        self.samples = []
-        self.target = sum(step["target"] for step in STEPS)
-        self.index = self.count = 0
-        self.next_sample = 0
+        self.engine.warm_up()
+        self.index = 0
         self.tracking = None
+        self.seq = 0
+        self.session = EnrollmentSession(self.engine) if mode == "enroll" else None
+        self.run = None
+        self.result_until = 0.0
+        self.result_text = ""
 
-    def analyze(self, frame):
-        engine = self.engine
-        enhanced = engine.preprocess_lighting(frame)
-        face, _ = engine.detect_face(enhanced)
-        self.tracking = None
-        if face is None:
-            return "Center your face in the frame"
-        live, _, reason = engine.check_liveness(frame, face, enhanced=enhanced)
-        if not live:
-            return "Move a little closer" if "too small" in reason else "Use even lighting and keep your face in view"
-        if self.profile:
-            matched, _ = engine.match_face(engine.extract_features(enhanced, face), self.profile["embeddings"])
-            return "Face matched" if matched else "Face did not match"
-        self.tracking = face
-        now = time.monotonic()
-        if now >= self.next_sample:
-            self.samples.append(engine.extract_features(enhanced, face).copy())
-            self.next_sample = now + .35
-            self.count += 1
-            if self.count >= self.steps[self.index]["target"]:
-                self.index += 1
-                self.count = 0
-                self.next_sample += .45
-        if self.index == len(self.steps):
-            from engine.storage import save_profile
-            save_profile(getpass.getuser(), self.samples)
+    @property
+    def samples(self):
+        return self.session.samples if self.session is not None else []
+
+    def _camera_trust(self):
+        try:
+            from engine.antispoof.camera_integrity import CameraIntegrityMonitor
+            return CameraIntegrityMonitor().check(self.camera_index)
+        except Exception:
+            return None
+
+    def analyze(self, frame, captured_at=None):
+        self.seq += 1
+        captured_at = time.monotonic() if captured_at is None else captured_at
+        if self.session is not None:
+            return self._enroll(frame, captured_at)
+        return self._test(frame, captured_at)
+
+    def _enroll(self, frame, captured_at):
+        update = self.session.feed(frame, self.seq, captured_at)
+        self.tracking = update.face
+        self.index = min(update.step, len(self.steps) - 1)
+        if update.done:
+            from engine.enrollment import save_enrollment
+            kept, report = self.session.finish()
+            save_enrollment(getpass.getuser(), kept, report)
+            self.index = len(self.steps)
             return "Face profile saved."
-        return ("Look straight ahead", "Turn slightly left", "Turn slightly right", "Tilt up",
-                "Tilt down", "Smile", "Relax your face")[self.index]
+        return update.message
+
+    def _test(self, frame, captured_at):
+        from engine.verification import VerificationRun
+        now = time.monotonic()
+        if self.run is None:
+            if now < self.result_until:
+                return self.result_text
+            self.run = VerificationRun(self.engine, self.profile)
+            decision = self.run.start()
+            if not decision.terminal:
+                decision = self.run.camera_ready(self._camera_trust())
+        decision = self.run.tick()
+        if not decision.terminal:
+            decision = self.run.feed(frame, self.seq, captured_at)
+        observation = self.run.last_observation
+        self.tracking = None if observation is None else observation.face
+        if decision.terminal:
+            self.run = None
+            self.result_until = now + self.RESULT_HOLD_S
+            self.result_text = "Center your face in the frame" if decision.reason == "no_face" else decision.status
+            return self.result_text
+        return decision.prompt or decision.status
 
 
 def run(mode, index):
     cv2.setNumThreads(2)
+    if mode == "enroll":
+        # Replacing a profile (or enrolling where a sign-in secret is stored) needs Windows to confirm the user.
+        from engine.windows_auth import confirm_reenrollment, reenrollment_requires_verification
+        if reenrollment_requires_verification():
+            send("Confirm it's you in the Windows Security window…")
+        verified, _detail = confirm_reenrollment()
+        if not verified:
+            raise RuntimeError("Windows did not confirm your identity, so your face profile was not changed.")
     # Preview and Test face capture 1280x720 so the picture fills the 16:9 preview; enrollment keeps its original size.
     camera = open_camera(index, high=(mode in ("preview", "test")))
     worker = ThreadPoolExecutor(max_workers=1)
     try:
-        pending = worker.submit(Analysis, mode) if mode != "preview" else None
+        pending = worker.submit(Analysis, mode, index) if mode != "preview" else None
         analysis = None
         guide = FaceGuide() if mode == "enroll" else None
         progress = step = 0
@@ -249,7 +293,7 @@ def run(mode, index):
                 if pending is None and now >= next_analysis:
                     # Face matching runs on a 640-wide copy so it stays fast; the preview still shows the full 1280x720 picture.
                     source = frame if mode == "enroll" else cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
-                    pending = worker.submit(analysis.analyze, source)
+                    pending = worker.submit(analysis.analyze, source, now)
                     next_analysis = now + (.11 if mode == "enroll" else .15)
             if now >= next_preview:
                 send(message, display_frame(frame), progress, step=step, guide=guide)

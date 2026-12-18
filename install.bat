@@ -133,18 +133,37 @@ if not exist "%DLL%" (
     )
 )
 
+:: LogonUI runs as SYSTEM, so it must never load a DLL from this editable project folder.
+:: Stage a hash-named copy under Program Files (administrators only can write there),
+:: the same layout the desktop app uses, and register that copy.
+echo       Staging the provider under Program Files...
+set "DLL_HASH="
+for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%DLL%').Hash"`) do set "DLL_HASH=%%H"
+if not defined DLL_HASH (
+    echo [ERROR] Could not hash %DLL%.
+    pause
+    exit /b 1
+)
+set "STAGE=%ProgramFiles%\Haze Unlock Sign-in\!DLL_HASH!"
+if not exist "!STAGE!\credential_provider" mkdir "!STAGE!\credential_provider"
+if not exist "!STAGE!\assets" mkdir "!STAGE!\assets"
+copy /y "%DLL%" "!STAGE!\credential_provider\FaceCredentialProvider.dll" >nul
+if exist "%PROJ_DIR%\assets" copy /y "%PROJ_DIR%\assets\hello_*.*" "!STAGE!\assets\" >nul 2>&1
+set "STAGED_DLL=!STAGE!\credential_provider\FaceCredentialProvider.dll"
+if not exist "!STAGED_DLL!" (
+    echo [ERROR] Could not stage the provider DLL.
+    pause
+    exit /b 1
+)
+
 echo       Configuring Windows Registry entries...
-reg add "HKCR\CLSID\%GUID%\InprocServer32" /ve /d "%DLL%" /f >nul 2>&1
-reg add "HKCR\CLSID\%GUID%\InprocServer32" /v "ThreadingModel" /d "Apartment" /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Classes\CLSID\%GUID%\InprocServer32" /ve /d "%DLL%" /f >nul 2>&1
+reg delete "HKCR\CLSID\%GUID%" /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Classes\CLSID\%GUID%\InprocServer32" /ve /d "!STAGED_DLL!" /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Classes\CLSID\%GUID%\InprocServer32" /v "ThreadingModel" /d "Apartment" /f >nul 2>&1
 
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /ve /d "Haze Unlock" /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /v "Disabled" /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /ve /d "Haze Unlock" /f >nul 2>&1
 
-echo       Registering COM module with regsvr32...
-regsvr32 /s "%DLL%"
 echo       [SUCCESS] Credential provider registered in Windows LogonUI.
 echo.
 
@@ -154,14 +173,15 @@ echo.
 echo [*] [4/5] Configuring automatic background startup...
 taskkill /F /IM pythonw.exe >nul 2>&1
 
-:: Register Windows Scheduled Task to run at system boot
-schtasks /create /tn "HazeUnlockDaemon" /tr "\"%PYTHONW%\" \"%SERVICE_PY%\"" /sc onstart /ru "SYSTEM" /rl highest /f >nul 2>&1
+:: The face service runs as you, at sign-in. Older versions created a SYSTEM boot task that ran
+:: Python from this user-writable folder (a privilege-escalation path); remove it if present.
+schtasks /delete /tn "HazeUnlockDaemon" /f >nul 2>&1
 :: The presence watcher needs the interactive user's camera session, not SYSTEM.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$action=New-ScheduledTaskAction -Execute '%PYTHONW%' -Argument '\"%PRESENCE_PY%\"'; $trigger=New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $principal=New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType InteractiveToken -RunLevel Highest; Register-ScheduledTask -TaskName 'HazeUnlockPresence' -Action $action -Trigger $trigger -Principal $principal -Force" >nul 2>&1
 
 :: Register HKCU Run key for user logon redundancy
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "HazeUnlockService" /t REG_SZ /d "\"%PYTHONW%\" \"%SERVICE_PY%\"" /f >nul
-echo       Boot startup task and user logon startup configured.
+echo       Sign-in startup configured for this account.
 echo.
 
 :: ---------------------------------------------------------------------
@@ -181,11 +201,11 @@ echo                     INSTALLATION SUCCESSFUL!
 echo ===================================================================
 echo.
 echo What was configured:
-echo   1. Face biometric profile enrolled with liveness verification.
-echo   2. Windows Hello PIN encrypted locally via Windows DPAPI.
+echo   1. Face profile enrolled with HazePAD liveness checks.
+echo   2. Windows Hello PIN encrypted with Windows DPAPI for your account only.
 echo   3. Haze Unlock face overlay integrated with lock screen.
 echo   4. Credential Provider registered without cluttering sign-in tiles.
-echo   5. Automatic boot-time service scheduled for instant startup.
+echo   5. Face service starts when you sign in (first sign-in after a restart uses your PIN).
 echo   6. Camera turns ON only to verify face and turns OFF immediately.
 echo.
 echo Test it right now:
