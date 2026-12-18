@@ -3,6 +3,9 @@ import queue
 import threading
 import time
 
+# The panel stays bright this long after the last dark frame, so continuous scanning does not flicker.
+HOLD_SECONDS = 4.0
+
 
 class BrightnessController:
     def __init__(self, log=lambda message: None):
@@ -13,6 +16,9 @@ class BrightnessController:
 
     def boost(self):
         """Boost display brightness to 100%."""
+        if self.is_boosted:
+            self.commands.put(("hold", None, None))  # still dark: keep the panel up, no flicker
+            return True
         done = threading.Event()
         res = [False]
         self.commands.put(("boost", done, res))
@@ -80,6 +86,11 @@ class BrightnessController:
                         done.set()
                     continue
 
+                if command == "hold":
+                    if saved:
+                        deadline = time.monotonic() + HOLD_SECONDS
+                    continue
+
                 if saved:
                     if done:
                         if res:
@@ -112,7 +123,7 @@ class BrightnessController:
                         res[0] = did_boost
                     if done:
                         done.set()
-                    deadline = time.monotonic() + 5.0
+                    deadline = time.monotonic() + HOLD_SECONDS
                 except Exception as exc:
                     self.log(f"Panel brightness unavailable: {exc}")
                     restore()
