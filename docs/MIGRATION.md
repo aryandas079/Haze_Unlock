@@ -10,7 +10,7 @@ Read this before installing 2.0 on a machine that runs Haze Unlock 1.x. Test on 
 
 ## Step 1: rebuild the sign-in provider
 
-The repository contains the provider source for 2.0, but the committed `credential_provider\FaceCredentialProvider.dll` is still the **1.x build**. Rebuild it from a "x64 Native Tools Command Prompt for VS":
+The bundled DLL is a local build. To use the provider source from this checkout, run these commands in an x64 Native Tools Command Prompt for Visual Studio.
 
 ```cmd
 cd credential_provider
