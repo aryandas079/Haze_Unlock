@@ -150,12 +150,12 @@ public sealed partial class MainWindow
 
     async Task Remove(bool reset)
     {
-        if (!await Confirm(reset ? "Set up from the beginning?" : "Uninstall Windows integration?",
+        if (!await Confirm(reset ? "Set up from the beginning?" : "Uninstall Haze Unlock?",
             reset ? "Permanently erase Haze face data, saved credentials and settings, and remove Windows integration?"
-                  : "Remove Haze sign-in and startup? Your profile and saved PIN will stay on this PC.",
-            reset ? "Erase and start over" : "Uninstall",
-            reset ? "Haze checks components and downloads missing packages first. Your Windows PIN and photos stay unchanged. You choose when to start the camera."
-                  : "The desktop app stays installed. To delete enrollment too, use Set up from the beginning in Setup.")) return;
+                  : "Remove Haze sign-in, startup and every Windows registry entry and installed file Haze added, and erase your face data, saved PIN and settings?",
+            reset ? "Erase and start over" : "Uninstall everything",
+            reset ? "Haze first installs any missing components, then removes the old setup and takes you through face setup. Your Windows PIN and photos stay unchanged. You choose when to start the camera."
+                  : "Your Windows PIN and photos stay unchanged. This cannot be undone. Install again later from Setup.")) return;
         StopCamera();
         for (int i = 0; i < 30; i++)
         {
@@ -178,8 +178,11 @@ public sealed partial class MainWindow
             else
             {
                 await Integration.RemoveForSetup();
+                ClearSetup(everything: true);
+                if (HasFace || HasPin)
+                    throw new IOException("Windows integration was removed, but Haze could not erase its data. Check the data folder permissions.");
                 guided = false;
-                Notify("Windows integration uninstalled. Your Haze profile and PIN were kept.");
+                Notify("Haze was uninstalled: Windows integration, startup, saved face, PIN and settings are gone.");
             }
         });
         // Only rebuild the page after the operation has released its lock and re-enabled the UI.
