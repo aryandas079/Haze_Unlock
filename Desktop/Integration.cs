@@ -18,6 +18,10 @@ internal static class Integration
         "hello_wink_hud.png", "hello_verified.wav"];
     static string Destination => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Haze Unlock Sign-in");
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string existing, string? replacement, int flags);
+    const int MOVEFILE_DELAY_UNTIL_REBOOT = 4;
+
     internal static bool Registered(RegistryKey hive)
     {
         using var provider = hive.OpenSubKey(Provider);
@@ -126,8 +130,8 @@ internal static class Integration
     {
         if (await Task.Run(NeedsMachineCleanup) || await Status(250) != "Offline")
             await Apply("uninstall");
-        else if (AutoStart.Enabled())
-            Startup(false);
+        else
+            Startup(false);  // the sign-in tasks and any old startup entry
         for (int attempt = 0; attempt < 12; ++attempt)
         {
             if (!GuardRunning() && await Status(300) == "Offline") return;
@@ -199,18 +203,48 @@ internal static class Integration
             if (action == "uninstall" && Directory.Exists(Destination))
             {
                 stage = 6;
-                foreach (var folder in Directory.EnumerateDirectories(Destination))
-                {
-                    var name = Path.GetFileName(folder);
-                    if (name.Length != 64 || !name.All(Uri.IsHexDigit)) continue;
-                    File.Delete(Path.Combine(folder, Library));
-                    foreach (var file in Assets)
-                        File.Delete(Path.Combine(folder, "assets", file));
-                }
+                if (!RemoveStaged(Destination, true)) return 6;
             }
             return 0;
         }
         catch { return stage; }
+    }
+
+    // Uninstall: every provider copy Haze staged (each install adds one), then the folder itself. Only Haze's own
+    // files and folders are removed, never anything else found there. A copy Windows still has open (LogonUI loads
+    // the provider) is deleted when Windows restarts; the registration is already gone, so it is never loaded again.
+    internal static bool RemoveStaged(string destination, bool atRestart)
+    {
+        bool removed = true;
+        foreach (var folder in Directory.EnumerateDirectories(destination))
+        {
+            var name = Path.GetFileName(folder);
+            if (name.Length != 64 || !name.All(Uri.IsHexDigit)) continue;
+            removed &= Remove(Path.Combine(folder, Library), false, atRestart);
+            foreach (var file in Assets)
+                removed &= Remove(Path.Combine(folder, "assets", file), false, atRestart);
+            // Folders go when empty; one that also holds something else stays, and that is not a failure.
+            foreach (var part in new[] { "assets", Path.GetDirectoryName(Library)!, "" })
+                Remove(Path.Combine(folder, part), true, atRestart);
+        }
+        Remove(destination, true, atRestart);  // stays only if something that is not Haze's is in it
+        return removed;
+    }
+
+    static bool Remove(string path, bool folder, bool atRestart)
+    {
+        try
+        {
+            if (!folder) File.Delete(path);
+            else if (Directory.Exists(path)) Directory.Delete(path);
+            return true;
+        }
+        catch (DirectoryNotFoundException) { return true; }  // already gone with its folder
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A folder is only deleted empty, so it follows the files queued before it.
+            return atRestart && MoveFileEx(path, null, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
     }
 
     internal static async Task Apply(string action)
