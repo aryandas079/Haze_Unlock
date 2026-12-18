@@ -32,6 +32,7 @@ from engine.hazepad_config import describe, load_config
 from engine.storage import current_user_sid, load_credentials, load_profile
 from engine.verification import VerificationRun
 from service import secure_ipc
+from service.absence import AbsenceTracker
 from service.authentication_session import AuthenticationSession, RetryLimiter
 from service.camera_manager import CameraBusy, CameraDisconnected, CameraManager, CameraUnavailable
 from service.presence_config import (CHECK_INTERVAL, CONFIG_FILE, auto_brighten_enabled, camera_index,
@@ -312,7 +313,7 @@ class FaceDaemon:
         log_service("Presence monitor active: every %.1fs; auto-lock after %s."
                     % (self.presence_interval, label(self.presence_timeout)))
         next_check = time.monotonic()
-        absence_start = None
+        tracker = AbsenceTracker()
         while True:
             self.presence_timeout = load_timeout()
             next_check += self.presence_interval
@@ -323,13 +324,13 @@ class FaceDaemon:
                 next_check = time.monotonic()
             try:
                 if self.engine is None or self._is_presence_service_running():
-                    absence_start = None
+                    tracker.stop()
                     continue
                 # While locked the camera belongs to the sign-in face check. The desktop name alone
                 # can briefly read "Default" during a lock, so ask Windows for the session state too.
                 if (self.presence_timeout is None or desktop_camera_active() or self._is_locked()
                         or session_locked()):
-                    absence_start = None
+                    tracker.stop()
                     continue
                 present = sample_ok = False
                 try:
@@ -347,25 +348,24 @@ class FaceDaemon:
                     continue
                 if not sample_ok:
                     continue
-                if present or self._is_user_active(self.presence_interval):
-                    absence_start = None
+                # A lone face no longer restarts the count (see AbsenceTracker); keyboard or mouse use does.
+                state, elapsed = tracker.check(time.monotonic(), present,
+                                               self._is_user_active(self.presence_interval), self.presence_timeout)
+                if state in ("active", "present"):
                     continue
-                now = time.monotonic()
-                absence_start = absence_start or now
-                elapsed = now - absence_start
-                log_service(f"No face detected; absence duration: {elapsed:.1f}s / {self.presence_timeout}s.")
-                if elapsed >= float(self.presence_timeout):
+                note = "Face seen once; not counted until seen again" if state == "lone_face" else "No face detected"
+                log_service(f"{note}; absence duration: {elapsed:.1f}s / {self.presence_timeout}s.")
+                if state == "lock":
                     log_service(f"Configured timeout ({label(self.presence_timeout)}) reached. Locking workstation.")
                     ctypes.windll.user32.LockWorkStation()
                     try:
                         subprocess.run(["rundll32.exe", "user32.dll,LockWorkStation"], check=False)
                     except Exception:
                         pass
-                    absence_start = None
                     time.sleep(4.0)
                     next_check = time.monotonic()
             except Exception as exc:
-                absence_start = None
+                tracker.stop()
                 log_service("Presence monitor sample skipped: %s" % exc)
 
     # ------------------------------------------------------------------

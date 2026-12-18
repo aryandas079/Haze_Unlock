@@ -18,7 +18,7 @@ try {
     $manifest = @'
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
-<Identity Name="aryandas.9875DD0120F1" Publisher="CN=9FA4E46E-AD2E-4E91-9066-830E5AA934BC" Version="1.0.1.0" ProcessorArchitecture="x64"/>
+<Identity Name="aryandas.9875DD0120F1" Publisher="CN=9FA4E46E-AD2E-4E91-9066-830E5AA934BC" Version="1.0.2.0" ProcessorArchitecture="x64"/>
 <Properties><DisplayName>Haze Unlock</DisplayName><PublisherDisplayName>aryandas</PublisherDisplayName><Logo>Assets\HazeUnlock.png</Logo></Properties>
 <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
 <Resources><Resource Language="en-us"/></Resources>
@@ -28,19 +28,19 @@ try {
 '@
     [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
     $tools = Join-Path $env:USERPROFILE '.nuget/packages/microsoft.windows.sdk.buildtools/10.0.26100.1742/bin/10.0.26100.0/x64'
-    $package = Join-Path $output 'HazeUnlock_1.0.1_x64.msix'
+    $package = Join-Path $output 'HazeUnlock_1.0.2_x64.msix'
     & (Join-Path $tools 'makeappx.exe') pack /d $stage /p $package /o
     if ($LASTEXITCODE -ne 0) { throw 'Package creation failed' }
     $cert = Get-Item 'Cert:\CurrentUser\My\1AE74FD8516F38E21CDBC84BA5AD6AD6F9094A7F'
     & (Join-Path $tools 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint $package
     if ($LASTEXITCODE -ne 0) { throw 'Package signing failed' }
-    Export-Certificate -Cert $cert -FilePath (Join-Path $output 'HazeUnlock_1.0.1_x64.cer') | Out-Null
+    Export-Certificate -Cert $cert -FilePath (Join-Path $output 'HazeUnlock_1.0.2_x64.cer') | Out-Null
     $installer = @'
 @echo off
 echo Install the included certificate into Trusted People only if you trust its publisher.
 echo Then open the MSIX file to install Haze Unlock.
-start "" "%~dp0HazeUnlock_1.0.1_x64.msix"
+start "" "%~dp0HazeUnlock_1.0.2_x64.msix"
 '@
     Set-Content -LiteralPath (Join-Path $output 'install.bat') -Value $installer -Encoding Ascii
-    Compress-Archive -LiteralPath $package,(Join-Path $output 'HazeUnlock_1.0.1_x64.cer'),(Join-Path $output 'install.bat') -DestinationPath (Join-Path $output 'HazeUnlock_1.0.1_x64.zip') -Force
+    Compress-Archive -LiteralPath $package,(Join-Path $output 'HazeUnlock_1.0.2_x64.cer'),(Join-Path $output 'install.bat') -DestinationPath (Join-Path $output 'HazeUnlock_1.0.2_x64.zip') -Force
 } finally { Pop-Location }
