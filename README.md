@@ -1,16 +1,48 @@
+<div align="center">
+
+<img src="Desktop/Assets/HazeUnlock.png" alt="Haze Unlock logo" width="120">
+
 # Haze Unlock
 
-Unlock an existing Windows session with a webcam. Haze checks your face locally and can lock the computer when you leave. The WinUI desktop app manages enrollment, camera checks, sounds and Windows integration.
+**Face unlock for Windows sign-in using an ordinary camera. Local, open source, and built for Windows.**
 
-[Setup](#setup) · [Removal](#removal) · [Privacy](PRIVACY.md) · [Recovery](docs/MIGRATION.md#recovery) · [Development](CONTRIBUTING.md)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-0078D6?logo=windows)](https://microsoft.com)
+[![Language](https://img.shields.io/badge/Language-C%2B%2B17%20%7C%20Python%203.12-00599C?logo=c%2B%2B)](https://python.org)
+[![Computer Vision](https://img.shields.io/badge/CV-YuNet%20%7C%20SFace%20%7C%20MiniFASNet-5C3EE8?logo=opencv)](https://opencv.org)
+[![Anti-spoofing](https://img.shields.io/badge/Anti--spoofing-HazePAD%202.0-8A2BE2)](docs/HAZEPAD.md)
+[![Security](https://img.shields.io/badge/Security-Fails%20closed%20%C2%B7%20DPAPI%20per%20user-success)](docs/THREAT_MODEL.md)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-![Haze Unlock desktop overview](docs/screenshots/home.png)
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Privacy](PRIVACY.md) · [Docs](#documentation) · [Contributing](CONTRIBUTING.md)
+
+</div>
 
 > **Before enabling sign-in**
 >
 > Haze saves an encrypted copy of your Windows credential. After a successful face check, its custom provider attempts to enter that credential. Windows makes the final decision. An RGB camera can be fooled. Keep a working PIN or password and test changes on a spare Windows installation.
 
-## Setup
+Haze uses your webcam to check your face locally and can lock Windows when you leave. The desktop app brings setup, camera controls, sounds and sign-in settings together.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/home.png" alt="Haze Unlock home"><br><sub><b>Home.</b> Your sign-in status at a glance.</sub></td>
+    <td width="50%"><img src="docs/screenshots/setup.png" alt="Face setup"><br><sub><b>Setup.</b> Guided face capture and sign-in setup.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings.png" alt="Settings"><br><sub><b>Settings.</b> Personalize sounds, appearance and locking.</sub></td>
+    <td><img src="docs/screenshots/security.png" alt="Security and liveness"><br><sub><b>Security.</b> Check protection and recent activity.</sub></td>
+  </tr>
+</table>
+
+### The Haze animation
+
+<p align="center"><img src="docs/hello_animation.gif" alt="Haze Unlock face animation" width="360"></p>
+
+---
+
+## Quick start
 
 Use a writable checkout on x64 Windows 10 (build 19041 or later) or Windows 11. Keep the folder in place after installation because startup tasks reference it.
 
@@ -37,9 +69,15 @@ The launcher builds the app and opens **Face setup**. If Haze is already open, s
 2. **Save your PIN.** Enter your current device PIN twice. Haze checks the format and whether the entries match. Only Windows can verify or change the PIN.
 3. **Install Windows sign-in.** Review the administrator prompt. Haze stages its provider under Program Files and configures startup for your account.
 
-![Face setup and pose guidance](docs/screenshots/setup.png)
-
 **Test after signing in.** Check the camera in the app, then press **Win + L**. If recognition fails, use the Windows sign-in options. After a restart, sign in manually first. The face service runs in your user session.
+
+---
+
+## How it works
+
+Haze checks your face and liveness locally. After a successful verification, its Windows sign-in provider attempts to enter your saved PIN. Windows then checks the PIN. Read more in the [architecture guide](docs/ARCHITECTURE.md).
+
+---
 
 ## Everyday controls
 
@@ -73,7 +111,7 @@ See [data locations](PRIVACY.md) and [troubleshooting](SUPPORT.md).
 | [credential_provider](credential_provider/) | Native Windows sign-in integration |
 | [tests](tests/), [tools](tools/) and [training](training/) | Regression tests, benchmarks and evaluation |
 
-## Further reading
+## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) · [HazePAD](docs/HAZEPAD.md) · [Threat model](docs/THREAT_MODEL.md)
 - [Benchmarks](docs/BENCHMARKS.md) · [Historical audit](docs/AUDIT.md) · [Changelog](CHANGELOG.md)
