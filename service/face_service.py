@@ -34,14 +34,19 @@ from engine.verification import VerificationRun
 from service import secure_ipc
 from service.authentication_session import AuthenticationSession, RetryLimiter
 from service.camera_manager import CameraBusy, CameraDisconnected, CameraManager, CameraUnavailable
-from service.presence_config import (CHECK_INTERVAL, auto_brighten_enabled, camera_index, desktop_camera_active,
-                                     label, load_timeout, max_missed_checks)
+from service.presence_config import (CHECK_INTERVAL, CONFIG_FILE, auto_brighten_enabled, camera_index,
+                                     desktop_camera_active, label, load_timeout, max_missed_checks)
 
 PIPE_NAME = r"\\.\pipe\HazeUnlockPipe"
 LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
 SYSTEM_SID = "S-1-5-18"
 # Gamma 0.5 lift used for dark lock-screen frames when Auto-brighten is on.
 _LIFT_LUT = np.array([min(255, int(round(255 * ((i / 255.0) ** 0.5)))) for i in range(256)], dtype=np.uint8)
+# A frame, or the face in it, darker than this (mean luminance, 0-255) is low light.
+LOW_LIGHT_LUMA = 85.0
+# Auto-brighten keeps the lock screen lit this long after the last dark frame or sighting of a
+# face, so the light stays steady through back-to-back face checks instead of pulsing.
+ILLUMINATE_HOLD_S = 15.0
 # Lock-screen polling with nobody in front of the camera ends quickly (LED off) without a decision.
 NO_FACE_GIVE_UP_S = 0.6
 
@@ -167,6 +172,15 @@ def session_locked() -> bool:
         wtsapi.WTSFreeMemory(buffer)
 
 
+def _face_luma(observation):
+    """Mean luminance of the face the last frame found, or None when it found no face."""
+    if observation is None or not getattr(observation, "faces", 0):
+        return None
+    quality = getattr(observation, "quality", None)
+    luma = float(getattr(quality, "brightness", 0.0) or 0.0)
+    return luma if luma > 0.0 else None
+
+
 class FaceDaemon:
     def __init__(self, camera_index=0, *, engine=None, start_threads=True, sid=None, locked_check=None):
         self.camera_index = camera_index
@@ -198,9 +212,11 @@ class FaceDaemon:
         self.last_face_verified_at = 0.0
         self.legacy_provider_seen = False
         self.brightness = None
+        self._lit_until = 0.0  # Auto-brighten: the lock screen stays lit until this monotonic time
         if start_threads:
             from service.brightness import BrightnessController
-            self.brightness = BrightnessController(log_service)
+            self.brightness = BrightnessController(
+                log_service, state_file=os.path.join(os.path.dirname(CONFIG_FILE), "brightness_restore.json"))
         if self.profile:
             log_service(f"Loaded face profile ({self.profile['count']} templates, schema {self.profile['schema']}).")
             if not self.profile.get("model_current", True):
@@ -239,6 +255,12 @@ class FaceDaemon:
                 if current == "Winlogon" and last_desktop not in (None, "Winlogon"):
                     log_service("Workstation locked.")
                 elif last_desktop == "Winlogon" and current != "Winlogon":
+                    if session_locked():
+                        # The clock page can show on another desktop while the PC stays locked:
+                        # that is not a sign-in. Keep watching for the real unlock.
+                        time.sleep(0.2)
+                        continue
+                    self._end_illumination()
                     # Windows accepted a sign-in (face-assisted or manual): clear retry counters.
                     via_face = time.monotonic() - self.last_face_verified_at < 15.0
                     self.limiter.windows_signin_confirmed()
@@ -378,12 +400,17 @@ class FaceDaemon:
 
         run = VerificationRun(self.engine, self.profile, session_id=session.session_id)
         decision = run.start()
-        boosted = low_light = False
+        low_light = False
+        # Auto-brighten in low light: lock screen only, never a credential dialog over the desktop.
+        brighten = bool(is_lock_screen and auto_brighten_enabled())
         started = time.perf_counter()
         last_sent = None
         try:
             if decision.terminal:
-                return self._final(session, run, decision, started, low_light)
+                return self._final(session, run, decision, started, low_light, brighten and self._illuminating())
+            if brighten and self._illuminating():
+                # Still lit from the last check: keep the light on while the camera settles.
+                self._illuminate()
             trust = self.integrity.check(self.camera_index)
             try:
                 with self.camera.lease("verification", wait=1.5) as camera:
@@ -402,43 +429,63 @@ class FaceDaemon:
                         seq = frame.seq
                         image = frame.image
                         mean = float(image[::4, ::4].mean())
-                        if mean < 85.0:
-                            low_light = True
-                            if is_lock_screen and self.brightness and auto_brighten_enabled():
-                                boosted = self.brightness.boost() or boosted
-                        if is_lock_screen and mean < 60.0 and auto_brighten_enabled():
+                        if brighten and mean < 60.0:
                             image = cv2.LUT(image, _LIFT_LUT)
                         decision = run.feed(image, frame.seq, frame.captured_at)
+                        # A bright room behind a dark face is low light too: judge the face itself.
+                        face_luma = _face_luma(run.last_observation)
+                        dark = mean < LOW_LIGHT_LUMA or (face_luma is not None and face_luma < LOW_LIGHT_LUMA)
+                        low_light = low_light or dark
+                        if brighten and (dark or (face_luma is not None and self._illuminating())):
+                            # Light the face, and keep it lit while someone is in front of the screen.
+                            self._illuminate()
                         if not decision.terminal and run.frames >= 3 and \
                                 time.perf_counter() - analysis_started > NO_FACE_GIVE_UP_S:
                             # Nobody in front of the camera: end quickly so the LED goes off.
                             decision = run.abandon_if_no_face()
                         if send_progress and not decision.terminal:
-                            key = (decision.state, decision.status, decision.prompt)
+                            lit = brighten and self._illuminating()
+                            key = (decision.state, decision.status, decision.prompt, low_light, lit)
                             if key != last_sent:
                                 last_sent = key
                                 if not send_progress(secure_ipc.progress(session.nonce, decision.state.value,
                                                                          decision.status, decision.prompt,
-                                                                         low_light=low_light)):
+                                                                         low_light=low_light, fill_light=lit)):
                                     decision = run.fail("client_disconnected")
             except CameraBusy:
                 decision = run.fail("camera_busy")
             except (CameraUnavailable, CameraDisconnected) as exc:
                 decision = run.fail("camera_unavailable")
                 log_service(f"Camera error: {exc}")
-            return self._final(session, run, decision, started, low_light)
+            return self._final(session, run, decision, started, low_light, brighten and self._illuminating())
         except Exception as exc:  # anything unexpected fails closed
             log_service(f"Verification error: {type(exc).__name__}")
             self.last_result = {"state": State.ERROR.value, "reason": "internal_error",
                                 "time": time.strftime("%Y-%m-%d %H:%M:%S")}
             return session.bound_result("error", State.ERROR.value, "internal_error")
-        finally:
-            # The brightness worker restores the panel on its own a few seconds after the last dark frame,
-            # so back-to-back lock-screen scans keep it steady. Restore at once once the face matched.
-            if self.brightness and decision.state == State.VERIFIED:
-                threading.Timer(1.5, self.brightness.restore).start()
 
-    def _final(self, session, run, decision, started, low_light):
+    # ------------------------------------------------------------------
+    # Auto-brighten in low light
+    # ------------------------------------------------------------------
+
+    def _illuminating(self) -> bool:
+        return time.monotonic() < self._lit_until
+
+    def _illuminate(self):
+        """Light the lock screen (or keep it lit) for ILLUMINATE_HOLD_S more seconds."""
+        if not self._illuminating():
+            log_service("Auto-brighten: low light on the lock screen; lighting the screen.")
+        self._lit_until = time.monotonic() + ILLUMINATE_HOLD_S
+        if self.brightness:
+            self.brightness.boost(ILLUMINATE_HOLD_S)
+
+    def _end_illumination(self):
+        """Windows unlocked: give the screen its own brightness back at once."""
+        self._lit_until = 0.0
+        if self.brightness:
+            self.brightness.restore()
+
+    def _final(self, session, run, decision, started, low_light, fill_light=False):
         latency = (time.perf_counter() - started) * 1000.0
         state = decision.state
         metrics = dict(decision.metrics, timings=run.timing_summary())
@@ -460,7 +507,8 @@ class FaceDaemon:
         log_service(f"Verification {state.value} ({decision.reason}) in {latency:.0f} ms, "
                     f"{metrics.get('usable_frames')} usable frames.")
         reply = session.bound_result(status, state.value, decision.reason)
-        reply.update({"status_text": decision.status, "low_light": low_light, "latency_ms": round(latency)})
+        reply.update({"status_text": decision.status, "low_light": low_light, "fill_light": bool(fill_light),
+                      "latency_ms": round(latency)})
         if status == "verified":
             # Only a VERIFIED decision, bound to this nonce and account, ever carries the secret.
             try:

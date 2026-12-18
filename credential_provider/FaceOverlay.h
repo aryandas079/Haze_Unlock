@@ -18,8 +18,11 @@ public:
     ~FaceOverlay();
 
     void Show(const WCHAR* username = L"Aryan", int scenario = 1);
-    void SetState(OVERLAY_STATE state, const WCHAR* customText = nullptr);
+    // hold keeps a FAILED message on screen instead of fading it after 2 s.
+    void SetState(OVERLAY_STATE state, const WCHAR* customText = nullptr, bool hold = false);
+    void ResumeScanning();  // a held message gives way to the eye once the camera is scanning again
     void SetLowLight(bool bLowLight);
+    void SetFillLight(bool bOn);  // Auto-brighten: glow along the screen edges to light a face
     void SetPrompt(const WCHAR* prompt);  // status or challenge text under the scanning animation
     void SetSound(const WCHAR* soundChoice);
     void Hide(bool bForce = false);
@@ -46,6 +49,10 @@ private:
     DWORD m_failedTime;
     bool m_bPlayedWinkSound;
     bool m_bLowLight;
+    bool m_bHoldMessage;
+    bool m_bFillLight;
+    DWORD m_fillLightTick;  // when the service last asked for the light
+    float m_lightAlpha;     // 0.0 to 1.0, fades toward the request
     WCHAR m_soundChoice[MAX_PATH];
     float m_spinProgress;   // 0.0 to 1.0 during spin
     float m_winkProgress;   // 0.0 to 1.0 during wink

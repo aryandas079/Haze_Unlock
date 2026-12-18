@@ -1142,9 +1142,12 @@ FaceCredential::VerifyOutcome FaceCredential::RequestVerification(VerifyReply* r
         HazeIpc::ReplyKind kind = HazeIpc::Classify(buffer, nonce);
         if (kind == HazeIpc::REPLY_PROGRESS)
         {
+            m_overlay.ResumeScanning();  // the camera is on: show the eye, not an old message
             WCHAR text[160] = {0};
             bool low = false;
             if (HazeIpc::JsonGetBool(buffer, "low_light", &low)) m_overlay.SetLowLight(low);
+            bool fill = false;
+            if (m_cpus != CPUS_CREDUI && HazeIpc::JsonGetBool(buffer, "fill_light", &fill)) m_overlay.SetFillLight(fill);
             if (HazeIpc::JsonGetString(buffer, "prompt", text, ARRAYSIZE(text)))
                 m_overlay.SetPrompt(text);
             else if (HazeIpc::JsonGetString(buffer, "status", text, ARRAYSIZE(text)))
@@ -1162,6 +1165,7 @@ FaceCredential::VerifyOutcome FaceCredential::RequestVerification(VerifyReply* r
         HazeIpc::JsonGetAscii(buffer, "status", status, sizeof(status));
         HazeIpc::JsonGetString(buffer, "status_text", reply->statusText, ARRAYSIZE(reply->statusText));
         HazeIpc::JsonGetBool(buffer, "low_light", &reply->lowLight);
+        HazeIpc::JsonGetBool(buffer, "fill_light", &reply->fillLight);
         if (strcmp(status, "verified") == 0)
         {
             if (!HazeIpc::ValidateVerifiedResult(buffer, nonce, m_pszUserSid, GetTickCount64()))
@@ -1334,6 +1338,7 @@ void FaceCredential::DoVerification(LONG generation)
     bool credUiFieldCleared = false;
     bool resting = false;
     bool signinRequiredLogged = false;
+    bool holdMessage = false;  // "paused" messages stay until the camera is actually scanning again
 
     // On the lock screen this loop runs for as long as the PC stays locked: it only rests the
     // camera while the display is off. It ends on unlock, when a newer sign-in screen takes over,
@@ -1359,7 +1364,7 @@ void FaceCredential::DoVerification(LONG generation)
 
         if (!credUI && g_pinEntryFailed)
         {
-            m_overlay.SetState(OVERLAY_FAILED, L"Saved PIN did not unlock. Use your PIN.");
+            m_overlay.SetState(OVERLAY_FAILED, L"Saved PIN did not unlock. Use your PIN.", true);
             LogMsg(L"DoVerification: the saved PIN did not unlock this PC; face sign-in stops until you sign in.");
             break;
         }
@@ -1383,7 +1388,7 @@ void FaceCredential::DoVerification(LONG generation)
         EnterCriticalSection(&m_cs);
         m_bVerified = FALSE;
         StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Scanning face");
-        m_overlay.SetState(OVERLAY_SCANNING, L"Scanning face");
+        if (!holdMessage) m_overlay.SetState(OVERLAY_SCANNING, L"Scanning face");
         m_overlay.SetPrompt(nullptr);
         LeaveCriticalSection(&m_cs);
 
@@ -1396,6 +1401,7 @@ void FaceCredential::DoVerification(LONG generation)
             break;
         }
         m_overlay.SetLowLight(reply.lowLight);
+        m_overlay.SetFillLight(!credUI && reply.fillLight);
         m_overlay.SetPrompt(nullptr);
         DWORD pauseMs = 0;
 
@@ -1408,13 +1414,13 @@ void FaceCredential::DoVerification(LONG generation)
             pauseMs = 2500;
             break;
         case VO_LOCKED_OUT:
-            m_overlay.SetState(OVERLAY_FAILED, L"Face unlock paused. Use your PIN.");
+            m_overlay.SetState(OVERLAY_FAILED, L"Face unlock paused. Use your PIN.", true);
             pauseMs = (DWORD)(reply.retryAfterS < 300 ? reply.retryAfterS : 300) * 1000;
             break;
         case VO_SIGNIN_REQUIRED:
             // The face service has stopped accepting faces until Windows confirms a sign-in. Keep
             // asking, quietly, so face unlock resumes the moment it is allowed again.
-            m_overlay.SetState(OVERLAY_FAILED, L"Use your PIN or password to sign in");
+            m_overlay.SetState(OVERLAY_FAILED, L"Use your PIN or password to sign in", true);
             if (!signinRequiredLogged)
                 LogMsg(L"DoVerification: too many unsuccessful attempts; the face service wants a Windows sign-in. Asking again every 15 s.");
             signinRequiredLogged = true;
@@ -1426,6 +1432,8 @@ void FaceCredential::DoVerification(LONG generation)
             pauseMs = 3000;
             break;
         }
+
+        holdMessage = (outcome == VO_LOCKED_OUT || outcome == VO_SIGNIN_REQUIRED);
 
         if (outcome != VO_VERIFIED)
         {
@@ -1516,7 +1524,7 @@ void FaceCredential::DoVerification(LONG generation)
         // Still locked after two entries: the saved PIN is likely out of date. Typing it again
         // would count against Windows' own PIN attempts, so this lock is left to you.
         InterlockedExchange(&g_pinEntryFailed, 1);
-        m_overlay.SetState(OVERLAY_FAILED, L"Saved PIN did not unlock. Use your PIN.");
+        m_overlay.SetState(OVERLAY_FAILED, L"Saved PIN did not unlock. Use your PIN.", true);
         LogMsg(L"Monitor: still locked after entering the saved PIN twice; not typing it again on this lock.");
         break;
     }

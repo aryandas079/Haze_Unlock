@@ -64,6 +64,7 @@ private:
         WCHAR sound[MAX_PATH];
         bool isPin;
         bool lowLight;
+        bool fillLight;  // Auto-brighten: light the lock screen
         ULONGLONG retryAfterS;
     };
 
