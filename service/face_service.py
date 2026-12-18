@@ -404,8 +404,8 @@ class FaceDaemon:
                         mean = float(image[::4, ::4].mean())
                         if mean < 85.0:
                             low_light = True
-                            if is_lock_screen and not boosted and self.brightness and auto_brighten_enabled():
-                                boosted = self.brightness.boost()
+                            if is_lock_screen and self.brightness and auto_brighten_enabled():
+                                boosted = self.brightness.boost() or boosted
                         if is_lock_screen and mean < 60.0 and auto_brighten_enabled():
                             image = cv2.LUT(image, _LIFT_LUT)
                         decision = run.feed(image, frame.seq, frame.captured_at)
@@ -433,10 +433,10 @@ class FaceDaemon:
                                 "time": time.strftime("%Y-%m-%d %H:%M:%S")}
             return session.bound_result("error", State.ERROR.value, "internal_error")
         finally:
-            if boosted and self.brightness:
-                threading.Timer(2.0, self.brightness.restore).start()
-            elif self.brightness:
-                self.brightness.restore()
+            # The brightness worker restores the panel on its own a few seconds after the last dark frame,
+            # so back-to-back lock-screen scans keep it steady. Restore at once once the face matched.
+            if self.brightness and decision.state == State.VERIFIED:
+                threading.Timer(1.5, self.brightness.restore).start()
 
     def _final(self, session, run, decision, started, low_light):
         latency = (time.perf_counter() - started) * 1000.0
