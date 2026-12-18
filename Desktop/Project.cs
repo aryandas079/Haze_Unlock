@@ -18,7 +18,14 @@ internal static class Project
         var packagedBackend = Path.Combine(AppContext.BaseDirectory, "Backend");
         if (Directory.Exists(packagedBackend))
         {
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Haze Unlock", "Backend");
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+#if WINDOWS10_0_19041_0_OR_GREATER
+            // Use the physical location of the existing MSIX redirected files.
+            // External Python processes do not share the app's LocalAppData redirection.
+            if (File.Exists(Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml")))
+                local = Path.Combine(Windows.Storage.ApplicationData.Current.LocalCacheFolder.Path, "Local");
+#endif
+            var root = Path.Combine(local, "Haze Unlock", "Backend");
             foreach (var source in Directory.EnumerateFiles(packagedBackend, "*", SearchOption.AllDirectories))
             {
                 var relative = Path.GetRelativePath(packagedBackend, source);

@@ -11,7 +11,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>HazeUnlock</RootNamespace>
     <AssemblyName>HazeUnlock</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <AssemblyTitle>Haze Unlock</AssemblyTitle>
     <Product>Haze Unlock</Product>
     <Company>Aryan Das</Company>
