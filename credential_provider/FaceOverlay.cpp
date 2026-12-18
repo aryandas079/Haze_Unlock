@@ -559,7 +559,7 @@ void FaceOverlay::RunAnimation()
     int monH = mi.rcMonitor.bottom - mi.rcMonitor.top;
 
     int winW = 440;
-    int winH = 100;
+    int winH = 130;  // eye + status line + "Low lighting detected" line (ends at ~110 px)
     int posX = mi.rcMonitor.left + (monW - winW) / 2;
     // Exactly at the top, just below the webcam as requested
     int posY = mi.rcMonitor.top + 24;
