@@ -260,8 +260,8 @@ class FaceDaemon:
                         # that is not a sign-in. Keep watching for the real unlock.
                         time.sleep(0.2)
                         continue
-                    # Windows accepted a sign-in (face-assisted or manual): clear retry counters.
                     self._end_illumination()
+                    # Windows accepted a sign-in (face-assisted or manual): clear retry counters.
                     via_face = time.monotonic() - self.last_face_verified_at < 15.0
                     self.limiter.windows_signin_confirmed()
                     self._event("windows_unlocked", "face" if via_face else "other_method")

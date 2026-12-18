@@ -285,10 +285,15 @@ public sealed partial class MainWindow
             openOnStartup.IsEnabled = false;
             try
             {
-                await Task.Run(() => AutoStart.Set(want));
+                bool startedNow = await Task.Run(() =>
+                {
+                    AutoStart.Set(want);
+                    return want && AutoStart.StartServiceNow();
+                });
                 FlashSaved();
-                Notify(want ? "Haze now starts as soon as you sign in." :
-                    "Haze no longer starts when you sign in. Face unlock needs the face service running.");
+                Notify(want ? (startedNow ? "Haze now starts as soon as you sign in. The face service is starting now."
+                                          : "Haze now starts as soon as you sign in.") :
+                    "Haze will not start with Windows. Face unlock stays off after a restart until you start it.");
             }
             catch (Exception ex)
             {

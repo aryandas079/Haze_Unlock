@@ -78,6 +78,30 @@ internal static class AutoStart
         if (Enabled() != enable) throw new IOException("Windows did not confirm the startup change.");
     }
 
+    // Starts the face service now, unless it is already running, so turning "Open on startup" on does not wait
+    // for the next restart. Through its sign-in task when there is one, so the service is not tied to the app.
+    public static bool StartServiceNow()
+    {
+        if (Mutex.TryOpenExisting(@"Global\HazeUnlockDaemon", out var running))
+        {
+            running.Dispose();
+            return false;
+        }
+        try
+        {
+            var task = Find(Folder(), ServiceTask);
+            if (task != null)
+            {
+                task.Run(null);
+                return true;
+            }
+        }
+        catch (Exception) { }  // no task, or Task Scheduler refused: start it directly
+        if (!File.Exists(ServiceExe)) return false;
+        Project.Start(ServiceExe, ServiceArguments).Dispose();
+        return true;
+    }
+
     // At launch: move an old Run entry over to the fast tasks, and follow the app or Python if either moved.
     public static void Refresh()
     {
