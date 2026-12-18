@@ -44,8 +44,8 @@ They can make an attempt uncertain (a challenge is required) or, when very high 
 Works on 2D landmarks over consecutive fresh frames. It does not use MediaPipe's inferred z coordinate as depth.
 
 - **Frame integrity**: timestamps and sequence numbers must increase, frames must be fresh, repeated identical frames fail the attempt, and long gaps reset the track.
-- **Track continuity**: the box moves plausibly and consecutive identity embeddings stay consistent, so evidence never carries over from one person to another.
-- **Natural cues**: blinks (eye aspect ratio and blendshapes), expression changes, and non-rigid motion, which is landmark motion that the best single homography cannot explain.
+- **Track continuity**: the box moves plausibly and consecutive identity embeddings stay consistent, so evidence never carries over from one person to another. If no usable face is seen for more than 0.6 s, the track and all evidence reset, so a face that comes back has to earn fresh evidence.
+- **Natural cues**: blinks (eye aspect ratio and blendshapes, fused so one blink counts once), expression changes, and non-rigid motion, which is landmark motion that the best single homography cannot explain.
 - **Planar motion**: a face that moves a lot but fits one homography almost exactly behaves like a flat surface. With the passive models unconvinced this rejects; otherwise it requires a head-turn challenge.
 - **Handheld display**: Farneback optical flow around the face moving with the face suggests a phone or photo held in a hand. This requires a challenge.
 

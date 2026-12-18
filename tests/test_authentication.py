@@ -89,6 +89,19 @@ def test_live_matching_face_verifies_only_after_enough_evidence():
     assert decision.reason == "passive_and_temporal"
 
 
+def test_evidence_does_not_survive_a_long_face_absence():
+    clock, s = Clock(), Stream()
+    eng = engine(clock)
+    feed(eng, natural(s, n=4), clock)        # identity and passive evidence start to build
+    assert len(eng.identity.scores) == 4 and eng.track_epoch == 0
+    for _ in range(8):                        # frames keep arriving, but no face for 800 ms
+        feed(eng, [s.obs(face_present=False)], clock)
+    assert eng.track_epoch == 0               # no camera gap: only the missing face
+    decision = feed(eng, [s.obs()], clock)
+    assert decision.state is not State.VERIFIED
+    assert eng.track_epoch == 1 and len(eng.identity.scores) == 1 and eng.passive.frames == 1
+
+
 def test_verified_is_terminal_and_sticky():
     clock, s = Clock(), Stream()
     eng = engine(clock)
