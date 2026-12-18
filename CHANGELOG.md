@@ -43,7 +43,7 @@ Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what 
 ## Documentation (unreleased)
 
 - README redesign with screenshots and a quick start.
-- Added PRIVACY.md, SUPPORT.md, an expanded CONTRIBUTING.md, CODEOWNERS, `.editorconfig`, Dependabot for pip, and an issue-template chooser.
+- Added PRIVACY.md, SUPPORT.md, an expanded CONTRIBUTING.md, CODEOWNERS, `.editorconfig` and an issue-template chooser.
 
 ## Earlier unreleased changes
 
