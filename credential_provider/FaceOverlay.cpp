@@ -639,8 +639,18 @@ void FaceOverlay::RunAnimation()
     int monW = mi.rcMonitor.right - mi.rcMonitor.left;
     int monH = mi.rcMonitor.bottom - mi.rcMonitor.top;
 
-    int winW = 440;
-    int winH = 100;
+    // Text is drawn in points, so it grows with the display's scaling (125% here makes 11.5 pt
+    // about 19 px tall). Size the lock-screen window for that, with room for the eye, a prompt
+    // and the low-light line, so no line is cut off at the bottom.
+    float uiScale = 1.0f;
+    {
+        HDC hdcDpi = GetDC(NULL);
+        int dpiY = hdcDpi ? GetDeviceCaps(hdcDpi, LOGPIXELSY) : 96;
+        if (hdcDpi) ReleaseDC(NULL, hdcDpi);
+        if (dpiY > 96) uiScale = dpiY / 96.0f;
+    }
+    int winW = (int)(440 * uiScale);
+    int winH = (int)(62 + 3 * 28 * uiScale + 12);
     int posX = mi.rcMonitor.left + (monW - winW) / 2;
     // Exactly at the top, just below the webcam as requested
     int posY = mi.rcMonitor.top + 24;
@@ -1030,6 +1040,14 @@ void FaceOverlay::RunAnimation()
     }
 }
 
+// Height of one text row for this font on this display, never less than the layout's own row:
+// with display scaling above 100% a fixed row is too short and the line gets cut.
+static float LineHeight(Gdiplus::Graphics& g, const Gdiplus::Font& font, float minimum)
+{
+    float h = font.GetHeight(&g) + 4.0f;
+    return h > minimum ? h : minimum;
+}
+
 void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
 {
     HWND hwndSecDlg = NULL;
@@ -1150,16 +1168,17 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         {
             Gdiplus::Font fontPrompt(&ff, bIsCredUI ? 11.0f : 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
             float promptY = bIsCredUI ? 92.0f : 62.0f;
+            float promptH = LineHeight(g, fontPrompt, 24.0f);
             if (!bLightTheme || !bIsCredUI)
             {
-                Gdiplus::RectF ts(0.0f, promptY + 1.5f, (float)width, 24.0f);
+                Gdiplus::RectF ts(0.0f, promptY + 1.5f, (float)width, promptH);
                 g.DrawString(m_promptText, -1, &fontPrompt, ts, &sf, &shadowBrush);
             }
             Gdiplus::SolidBrush promptBrush(bIsCredUI && bLightTheme ? Gdiplus::Color(255, 60, 60, 60)
                                                                      : Gdiplus::Color(255, 255, 255, 255));
-            Gdiplus::RectF tr(0.0f, promptY, (float)width, 24.0f);
+            Gdiplus::RectF tr(0.0f, promptY, (float)width, promptH);
             g.DrawString(m_promptText, -1, &fontPrompt, tr, &sf, &promptBrush);
-            promptShift = 24.0f;
+            promptShift = promptH;
         }
 
         if (bIsCredUI)
@@ -1168,7 +1187,7 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
             {
                 Gdiplus::Font fontLowLight(&ff, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
                 float subY = 92.0f + promptShift;
-                float textH = 24.0f;
+                float textH = LineHeight(g, fontLowLight, 24.0f);
 
                 if (!bLightTheme)
                 {
@@ -1190,7 +1209,7 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
             {
                 Gdiplus::Font fontLowLight(&ff, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
                 float subY = 62.0f + promptShift;
-                float textH = 24.0f;
+                float textH = LineHeight(g, fontLowLight, 24.0f);
 
                 if (!bLightTheme)
                 {
@@ -1276,8 +1295,8 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         format.SetAlignment(Gdiplus::StringAlignmentCenter);
         format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-        float textY = bIsCredUI ? 86.0f : 66.0f;
-        float textH = 30.0f;
+        float textH = LineHeight(g, font, 30.0f);
+        float textY = (bIsCredUI ? 86.0f : 66.0f) + 15.0f - textH / 2.0f;  // same centre, taller row
 
         if (!bLightTheme)
         {
@@ -1309,8 +1328,8 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         format.SetAlignment(Gdiplus::StringAlignmentCenter);
         format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-        float textY = bIsCredUI ? 86.0f : 78.0f;
-        float textH = 30.0f;
+        float textH = LineHeight(g, font, 30.0f);
+        float textY = (bIsCredUI ? 86.0f : 78.0f) + 15.0f - textH / 2.0f;  // same centre, taller row
 
         if (!bLightTheme)
         {
