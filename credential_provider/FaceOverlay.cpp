@@ -360,6 +360,9 @@ void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
 {
     EnterCriticalSection(&m_cs);
     m_state = state;
+    // A failed state fades the overlay out; any later state must bring it back, or the animation
+    // stays invisible for the rest of the time the PIN page is open.
+    if (state != OVERLAY_VERIFIED) m_fadeAlpha = 1.0f;
     if (state == OVERLAY_VERIFIED)
     {
         m_verifiedTime = GetTickCount();
@@ -830,7 +833,9 @@ void FaceOverlay::RunAnimation()
         else if (curState == OVERLAY_FAILED && m_failedTime > 0)
         {
             DWORD elapsed = now - m_failedTime;
-            if (elapsed > 2000)
+            // On the lock screen the message stays up (face unlock may be paused for minutes);
+            // elsewhere it fades after 2 s.
+            if (elapsed > 2000 && !bIsLockScreen)
             {
                 float ft = (float)(elapsed - 2000) / 400.0f;
                 if (ft >= 1.0f)
