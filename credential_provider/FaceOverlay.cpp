@@ -376,7 +376,10 @@ void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText, bool ho
     {
         m_fadeAlpha = 1.0f;  // a result shows at once, even right after an earlier one faded out
         m_verifiedTime = GetTickCount();
-        m_bPlayedWinkSound = false;
+        // Play the chosen unlock sound now. It used to wait for the wink, 1 s into the animation, and
+        // Windows often unlocked (and the overlay closed) before that, so the sound never played.
+        m_bPlayedWinkSound = true;
+        PlayFeedbackSound(m_soundChoice);
         WCHAR formattedUser[128] = {0};
         StringCchCopyW(formattedUser, ARRAYSIZE(formattedUser), m_username);
         if (formattedUser[0] >= L'a' && formattedUser[0] <= L'z')
