@@ -6,7 +6,7 @@ Thank you for helping. This project touches Windows sign-in and biometrics, so c
 
 - **Fail closed.** Missing evidence, a missing model or an error must never become a pass.
 - **No personal data.** Never include passwords, PINs, face images, embeddings, camera recordings, `data\` files or full logs in issues, commits or pull requests.
-- **No generated binaries or secrets** in commits. The `.onnx` models are tracked with Git LFS; do not re-add them by hand.
+- **No generated binaries or secrets** in commits. SFace uses Git LFS. YuNet and MiniFASNet are regular Git files. Run `git lfs fsck` after changing model files.
 - **No accuracy claims without measurements.** Error rates must come from physical trials ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)).
 - Security issues go through [SECURITY.md](SECURITY.md), not public issues.
 

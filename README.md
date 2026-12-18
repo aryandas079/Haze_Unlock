@@ -7,7 +7,7 @@
 **Face unlock for Windows sign-in on any ordinary camera. Offline, fail-closed, open source.**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(64--bit)-0078D6?logo=windows)](https://microsoft.com)
-[![Language](https://img.shields.io/badge/Language-C%2B%2B17%20%7C%20Python%203.10%2B-00599C?logo=c%2B%2B)](https://python.org)
+[![Language](https://img.shields.io/badge/Language-C%2B%2B17%20%7C%20Python%203.12-00599C?logo=c%2B%2B)](https://python.org)
 [![Computer Vision](https://img.shields.io/badge/CV-YuNet%20%7C%20SFace%20%7C%20MiniFASNet-5C3EE8?logo=opencv)](https://opencv.org)
 [![Anti-spoofing](https://img.shields.io/badge/Anti--spoofing-HazePAD%202.0-8A2BE2)](docs/HAZEPAD.md)
 [![Security](https://img.shields.io/badge/Security-Fails%20closed%20%C2%B7%20DPAPI%20per%20user-success)](docs/THREAT_MODEL.md)
@@ -46,11 +46,20 @@ The lock-screen overlay is drawn by the native provider (an animated eye plus st
 
 ## Quick start
 
-1. **Requirements:** Windows 10/11 64-bit, a standard RGB webcam, Python 3.12 (installed for you by `first_time_setup.bat`) and an administrator account for installation.
-2. **Get it:** `git clone https://github.com/aryandas079/Haze_Unlock.git` then run `first_time_setup.bat` (fresh PC) or `install.bat`.
-3. **Set up in the app:** *Setup → Start setup* (seven prompts), *Save PIN*, then *Install*.
-4. **Try it:** press <kbd>Win</kbd> + <kbd>L</kbd> and look at the camera. Your PIN always still works.
-5. **Remove it:** run `uninstall.bat`.
+For the desktop build, use Windows 10 or 11 x64, a webcam, Python 3.12, Git LFS, the .NET 10 SDK and Visual Studio with the x64 C++ tools. Use a disposable Windows VM for the first sign-in test.
+
+```powershell
+git clone https://github.com/aryandas079/Haze_Unlock.git
+cd Haze_Unlock
+git lfs pull
+.\credential_provider\build.bat
+& ".\Open Haze Unlock.bat"
+```
+
+1. Open **Setup** and choose **Prepare components**. Select your webcam under **Camera**.
+2. Choose **Start setup**, complete the seven prompts and save your existing Windows PIN.
+3. Run **Camera → Test face** before enabling Windows integration. Use **Install** in Setup when ready and approve the administrator prompt.
+4. Keep another sign-in method available. See [recovery instructions](docs/MIGRATION.md#recovery) for removal and troubleshooting.
 
 Full steps are in [Set up Haze in the desktop app](#set-up-haze-in-the-desktop-app) below. Upgrading from 1.x? Read [docs/MIGRATION.md](docs/MIGRATION.md) first.
 
@@ -78,7 +87,7 @@ The project combines low-level Windows operating system internals with modern de
 | **Inter-Process Communication** | **Win32 Named Pipes** (`\\.\pipe\HazeUnlockPipe`), protocol v2 | Both ends authenticate each other; every reply is bound to a random nonce, your SID, a session id and a 3-second expiry. |
 | **Automated Unlock Engine** | **Win32 `SendInput`** (`KEYEVENTF_UNICODE`) | Attempts to enter the saved Windows sign-in PIN into the active sign-in field after face verification. Windows remains responsible for authenticating it. |
 | **Presence & User Activity** | **Win32 `GetLastInputInfo`**, **DirectShow camera polling** | Automatically locks the workstation on prolonged face absence while preventing premature lockouts during active typing and mouse movement. |
-| **Tooling and Compilers** | **MSVC x64** (`cl.exe`, `link.exe`), **Python 3.10+ Virtual Environment** | Visual Studio 2022/2026 C++ toolchain and Windows SDK (`user32`, `gdiplus`, `credui`, `secur32`, `wtsapi32`, `winmm`). |
+| **Tooling and Compilers** | **MSVC x64** (`cl.exe`, `link.exe`), **Python 3.12 Virtual Environment** | Visual Studio 2022/2026 C++ toolchain and Windows SDK (`user32`, `gdiplus`, `credui`, `secur32`, `wtsapi32`, `winmm`). |
 
 ---
 

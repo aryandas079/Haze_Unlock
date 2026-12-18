@@ -6,6 +6,11 @@ All notable changes to Haze Unlock are documented here.
 
 Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what changed and why, and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
 
+### Setup and dependencies
+- Updated minimum versions of OpenCV, NumPy, pywin32, pywebview and ONNX Runtime.
+- Fixed component preparation so a matching four-part OpenCV version skips installation.
+- Corrected Git LFS tracking for the small YuNet detector.
+
 ### Added
 - Settings: Open on startup toggle (Services). It starts the face service and a minimized app through two sign-in scheduled tasks, so face unlock is ready within seconds of a restart. Uninstall now removes the Windows integration, startup entry, saved face, PIN and settings. Start over installs missing components first, including Python 3.12 through winget when none is found.
 - Lock screen: the sign-in provider moves the clock page to the PIN page 3 s after the lock appears and keeps scanning while locked. The camera rests while the display is off. It only types while Windows reports a locked session (never into UAC prompts), and stops after a saved PIN fails.
@@ -32,7 +37,7 @@ Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what 
 - Single-frame approval, the landmark-free "biological skin" fallback, and decisions based on MediaPipe's inferred depth.
 
 ### Known limitations
-- The committed provider DLL is the 1.x build until rebuilt.
+- Rebuild the included provider DLL from source before testing Windows sign-in.
 - No anti-spoofing error rates are claimed yet; they need physical testing.
 
 ## Documentation (unreleased)

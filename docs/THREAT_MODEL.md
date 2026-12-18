@@ -51,7 +51,7 @@ Haze Unlock is a **convenience** sign-in. It is not Windows Hello, it is not cer
 3. **The re-enrolment gate can be bypassed by same-user code.** It uses UserConsentVerifier, which proves the user approved a prompt, not that the request came from the desktop app.
 4. **The log file** `C:\Users\Public\HazeUnlock.log` is world-writable and world-readable. 2.0 keeps scores, secrets and user names out of verification lines, but other users can read event times and can fill or edit the file.
 5. **The legacy provider path.** Until the DLL is rebuilt, an old provider uses the unauthenticated `VERIFY` command. It is limited to SYSTEM and a locked session, but its replies are not bound to a nonce or SID. Rebuild and set `allow_legacy_provider` to `false`.
-6. **The committed `FaceCredentialProvider.dll` is the old build** until someone rebuilds it with `credential_provider\build.bat`. The source in this repository is what is described here.
+6. This document describes the source code. Rebuild `FaceCredentialProvider.dll` with `credential_provider\build.bat` before testing. The included binary has not been verified against this source.
 7. **RGB-only PAD has limits.** See the end of [HAZEPAD.md](HAZEPAD.md).
 
 ## Testing rules

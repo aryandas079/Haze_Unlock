@@ -31,6 +31,10 @@ class SetupTests(TestCase):
         state.start()
         self.addCleanup(state.stop)
 
+    def test_opencv_build_number(self):
+        with mock.patch.object(prepare.metadata, "version", return_value="5.1.0.94"):
+            self.assertEqual(prepare.check(), "opencv-python needs version 5.1.0.95 or later.")
+
     def test_ready_components_skip_pip(self):
         with mock.patch.object(prepare, "repair", side_effect=AssertionError("unexpected pip call")):
             self.assertIsNone(prepare.prepare())
