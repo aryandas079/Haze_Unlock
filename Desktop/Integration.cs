@@ -18,6 +18,28 @@ internal static class Integration
     static readonly string[] Assets = ["hello_normal.bmp", "hello_scan.bmp", "hello_wink.bmp",
         "hello_normal.png", "hello_scan.png", "hello_wink.png", "hello_normal_hud.png", "hello_scan_hud.png",
         "hello_wink_hud.png", "hello_verified.wav"];
+    // "Open on startup": whether Haze's face service starts when you sign in to Windows, and starting it
+    // now when it is switched on, so nothing waits for the next restart. Current user only, no admin prompt.
+    internal static bool StartupEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(ServiceValue) is string command && ServiceCommand(command.Trim());
+    }
+
+    internal static void SetStartup(bool enable)
+    {
+        Startup(Registry.CurrentUser, enable);
+        // Turning it on also starts the service now, unless it is already running.
+        if (!enable) return;
+        if (Mutex.TryOpenExisting(@"Global\HazeUnlockDaemon", out var running))
+        {
+            running.Dispose();
+            return;
+        }
+        var pythonw = FileAt(@".venv\Scripts\pythonw.exe");
+        if (File.Exists(pythonw)) Start(pythonw, $"\"{FileAt(@"service\face_service.py")}\"").Dispose();
+    }
+
     static string Destination => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Haze Unlock Sign-in");
     static string StartupCommand => $"\"{FileAt(@".venv\Scripts\pythonw.exe")}\" \"{FileAt(@"service\face_service.py")}\"";
 

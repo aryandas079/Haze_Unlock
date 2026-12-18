@@ -184,6 +184,25 @@ public sealed partial class MainWindow
             catch (Exception ex) { Notify("Could not save: " + ex.Message, true); }
         };
 
+        bool startupOn = Integration.StartupEnabled();
+        var startup = new ToggleSwitch { IsOn = startupOn, OnContent = "On", OffContent = "Off" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(startup, "Open on startup");
+        startup.Toggled += (_, _) =>
+        {
+            try
+            {
+                Integration.SetStartup(startup.IsOn);
+                FlashSaved();
+                Notify(startup.IsOn ? "Haze will start with Windows. The face service is starting now."
+                                    : "Haze will not start with Windows. Face unlock stays off after a restart until you start it.");
+            }
+            catch (Exception ex)
+            {
+                Notify("Could not change startup: " + ex.Message, true);
+                startup.IsOn = Integration.StartupEnabled();
+            }
+        };
+
         // How often the walk-away guard looks for you. The guard re-reads this every cycle.
         var checkChoices = new[] { (Label: "1 second", Seconds: 1), (Label: "3 seconds", Seconds: 3),
             (Label: "5 seconds", Seconds: 5), (Label: "10 seconds", Seconds: 10) };
@@ -210,6 +229,7 @@ public sealed partial class MainWindow
         checkReady = true;
 
         var unlockSection = SettingsSection("UNLOCK",
+            SettingsRow("Open on startup", Muted("Starts Haze's face service when you sign in to Windows, so face unlock is ready without opening the app."), startup),
             SettingsRow("Lock after you leave", Muted("Lock Windows when you leave the desk. Never turns this off."), timeout),
             SettingsRow("Check every", Muted("How often the guard looks for you. Shorter checks use more camera and CPU."), checkPicker),
             SettingsRow("Unlock sound", Muted("Played when your face unlocks Windows."), unlockControls),
