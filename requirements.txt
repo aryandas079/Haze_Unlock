@@ -1,4 +1,4 @@
-opencv-python>=4.8.0
+opencv-python>=5.1.0.95
 numpy>=2.5.5
 pywin32>=306
 mediapipe>=0.10.0
