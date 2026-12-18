@@ -7,7 +7,7 @@ All notable changes to Haze Unlock are documented here.
 Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what changed and why, and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
 
 ### Added
-- Settings: Open on startup toggle. Uninstall now removes the Windows integration, startup entry, saved face, PIN and settings. Start over installs missing components first, including Python 3.12 through winget when none is found.
+- Settings: Open on startup toggle (Services). It starts the face service and a minimized app through two sign-in scheduled tasks, so face unlock is ready within seconds of a restart. Uninstall now removes the Windows integration, startup entry, saved face, PIN and settings. Start over installs missing components first, including Python 3.12 through winget when none is found.
 - Lock screen: the sign-in provider moves the clock page to the PIN page 3 s after the lock appears and keeps scanning while locked. The camera rests while the display is off. It only types while Windows reports a locked session (never into UAC prompts), and stops after a saved PIN fails.
 - HazePAD: quality gate, two passive MiniFASNet models (converted to ONNX and checked against PyTorch), graded screen and print cues, temporal liveness (parallax, blinks, planar and handheld-display detection, frame integrity), randomised challenges when uncertain, camera integrity checks, and an experimental illumination module that is off and not used for decisions.
 - One fail-closed decision engine with explicit states, shared by Windows sign-in, Test face and the command-line test.

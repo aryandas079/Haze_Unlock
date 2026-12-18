@@ -184,25 +184,6 @@ public sealed partial class MainWindow
             catch (Exception ex) { Notify("Could not save: " + ex.Message, true); }
         };
 
-        bool startupOn = Integration.StartupEnabled();
-        var startup = new ToggleSwitch { IsOn = startupOn, OnContent = "On", OffContent = "Off" };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(startup, "Open on startup");
-        startup.Toggled += (_, _) =>
-        {
-            try
-            {
-                Integration.SetStartup(startup.IsOn);
-                FlashSaved();
-                Notify(startup.IsOn ? "Haze will start with Windows. The face service is starting now."
-                                    : "Haze will not start with Windows. Face unlock stays off after a restart until you start it.");
-            }
-            catch (Exception ex)
-            {
-                Notify("Could not change startup: " + ex.Message, true);
-                startup.IsOn = Integration.StartupEnabled();
-            }
-        };
-
         // How often the walk-away guard looks for you. The guard re-reads this every cycle.
         var checkChoices = new[] { (Label: "1 second", Seconds: 1), (Label: "3 seconds", Seconds: 3),
             (Label: "5 seconds", Seconds: 5), (Label: "10 seconds", Seconds: 10) };
@@ -229,7 +210,6 @@ public sealed partial class MainWindow
         checkReady = true;
 
         var unlockSection = SettingsSection("UNLOCK",
-            SettingsRow("Open on startup", Muted("Starts Haze's face service when you sign in to Windows, so face unlock is ready without opening the app."), startup),
             SettingsRow("Lock after you leave", Muted("Lock Windows when you leave the desk. Never turns this off."), timeout),
             SettingsRow("Check every", Muted("How often the guard looks for you. Shorter checks use more camera and CPU."), checkPicker),
             SettingsRow("Unlock sound", Muted("Played when your face unlocks Windows."), unlockControls),
@@ -294,7 +274,39 @@ public sealed partial class MainWindow
         var faceText = Muted("Checking…", 12);
         var guardDot = StatusDot();
         var guardText = Muted("Checking…", 12);
+        // Open on startup: Task Scheduler starts the face service and the app the moment you sign in.
+        var openOnStartup = new ToggleSwitch { IsOn = AutoStart.Enabled(), OnContent = "On", OffContent = "Off" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openOnStartup, "Open on startup");
+        bool startupReverting = false;
+        openOnStartup.Toggled += async (_, _) =>
+        {
+            if (startupReverting) return;
+            bool want = openOnStartup.IsOn;
+            openOnStartup.IsEnabled = false;
+            try
+            {
+                bool startedNow = await Task.Run(() =>
+                {
+                    AutoStart.Set(want);
+                    return want && AutoStart.StartServiceNow();
+                });
+                FlashSaved();
+                Notify(want ? (startedNow ? "Haze now starts as soon as you sign in. The face service is starting now."
+                                          : "Haze now starts as soon as you sign in.") :
+                    "Haze will not start with Windows. Face unlock stays off after a restart until you start it.");
+            }
+            catch (Exception ex)
+            {
+                startupReverting = true;
+                openOnStartup.IsOn = !want;
+                startupReverting = false;
+                Notify("Could not change startup: " + ex.Message, true);
+            }
+            finally { openOnStartup.IsEnabled = true; }
+        };
+
         var servicesSection = SettingsSection("SERVICES",
+            SettingsRow("Open on startup", Muted("Starts Haze the moment you sign in, so face unlock is ready within seconds after a restart. The app opens minimized in the taskbar."), openOnStartup),
             SettingsRow("Face service", faceText,
                 ButtonFor("Restart face service", () => Manage("Restarting the face service…", RestartService)), faceDot),
             SettingsRow("Walk-away guard", guardText,
