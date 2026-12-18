@@ -62,6 +62,9 @@ if exist "%DLL%" (
 reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%GUID%" /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Classes\CLSID\%GUID%" /f >nul 2>&1
+reg delete "HKCR\CLSID\%GUID%" /f >nul 2>&1
+reg delete "HKLM\SOFTWARE\HazeUnlock" /v "AllowCredentialDialogs" /f >nul 2>&1
+if exist "%ProgramFiles%\Haze Unlock Sign-in" rmdir /s /q "%ProgramFiles%\Haze Unlock Sign-in" >nul 2>&1
 echo       Credential provider unregistered from Windows LogonUI.
 echo.
 
@@ -71,8 +74,10 @@ echo.
 echo [*] [4/4] Biometric and security data cleanup:
 set /p "DEL_DATA=Do you want to permanently delete saved face biometrics and PIN? [y/N]: "
 if /i "!DEL_DATA!"=="Y" (
+    if exist "%PROJ_DIR%\.venv\Scripts\python.exe" "%PROJ_DIR%\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'%PROJ_DIR%'); from engine.storage import delete_profile, delete_credentials; delete_profile(); delete_credentials()" >nul 2>&1
     if exist "%PROJ_DIR%\data\face_profile.enc" del /f /q "%PROJ_DIR%\data\face_profile.enc" >nul 2>&1
     if exist "%PROJ_DIR%\data\credentials.enc" del /f /q "%PROJ_DIR%\data\credentials.enc" >nul 2>&1
+    if exist "%PROJ_DIR%\data\hazepad_config.json" del /f /q "%PROJ_DIR%\data\hazepad_config.json" >nul 2>&1
     if exist "%PROJ_DIR%\data\config.json" del /f /q "%PROJ_DIR%\data\config.json" >nul 2>&1
     if exist "%PROJ_DIR%\data\*.log" del /f /q "%PROJ_DIR%\data\*.log" >nul 2>&1
     echo       Saved biometric data and PIN have been deleted.

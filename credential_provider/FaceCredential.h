@@ -53,8 +53,23 @@ public:
     BOOL HasPin() const { return wcslen(m_pin) > 0; }
 
 private:
+    enum VerifyOutcome { VO_VERIFIED, VO_FAILED, VO_NO_FACE, VO_LOCKED_OUT, VO_SIGNIN_REQUIRED, VO_UNAVAILABLE, VO_ERROR };
+    struct VerifyReply
+    {
+        WCHAR username[128];
+        WCHAR domain[128];
+        WCHAR secret[128];
+        WCHAR statusText[128];
+        WCHAR sound[MAX_PATH];
+        bool isPin;
+        bool lowLight;
+        ULONGLONG retryAfterS;
+    };
+
     static DWORD WINAPI VerificationThread(LPVOID lpParam);
     void DoVerification();
+    VerifyOutcome RequestVerification(VerifyReply* reply);
+    bool Standby(DWORD minMs, DWORD periodicMs, bool credUI);
 
     long m_cRef;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO m_cpus;
