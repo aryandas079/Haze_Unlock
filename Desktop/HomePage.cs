@@ -41,7 +41,9 @@ public sealed partial class MainWindow
         static Grid Heading(string title)
         {
             var header = new Grid { Height = 34, Margin = new Thickness(0,0,0,6) };
-            header.Children.Add(Label(title,17,true));
+            header.Children.Add(title == "Sign-in status"
+                ? WithInfo(title, "These checks cover your profile, saved credential, service and provider. Windows checks the PIN only at sign-in.", 17)
+                : Label(title,17,true));
             return header;
         }
         var heading = Heading("Sign-in status");
@@ -89,10 +91,8 @@ public sealed partial class MainWindow
             content.ColumnDefinitions.Add(new ColumnDefinition());
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.Children.Add(ToolIcon(glyphs[page]));
-            var note = Label(detail,13);
-            note.Opacity = .7;
-            var text = Stack(Label(title,14,true),note);
-            text.Spacing = 2;
+            var text = Label(title,14,true);
+            ToolTipService.SetToolTip(button,detail);
             Grid.SetColumn(text,1);
             content.Children.Add(text);
             var arrow = Icon("\uE76C",12);
@@ -133,21 +133,32 @@ public sealed partial class MainWindow
             guard.Text = config.ContainsKey("timeout_seconds") && config["timeout_seconds"] == null
                 ? "Disabled" : GuardRunning() ? "Running" : "Offline";
             var current = daemon;
-            var result = await Status();
+            System.Text.Json.Nodes.JsonObject? reply = null;
+            string result;
+            try
+            {
+                reply = await SendCommand("STATUS", 900);
+                result = reply?["status"]?.ToString() switch
+                {
+                    "ready" => "Running", "unconfigured" => "Needs enrollment", _ => "Offline"
+                };
+            }
+            catch (UnauthorizedAccessException) { result = "Access denied"; }
             if (tab != 0 || current != daemon) return;
             daemon.Text = result;
+            if (guard.Text == "Offline" && reply?["guard"]?.ToString() == "true") guard.Text = "Running";
             bool ready = profile.Text == "Saved" && credentials.Text == "Saved"
                 && provider.Text == "Registered" && daemon.Text == "Running";
             int count = new[] { profile, credentials, provider, daemon }.Count(item => item.Text is "Saved" or "Registered" or "Running");
             readiness.Text = $"{count} of 4 sign-in checks passed";
-            nextPage = ready ? 2 : profile.Text != "Saved" || credentials.Text != "Saved" || daemon.Text == "Needs enrollment" ? 1 : 3;
+            nextPage = ready ? 2 : 1;
             nextAction.Content = nextPage switch { 2 => "Open camera", 1 => "Continue setup", _ => "Open settings" };
-            verdict.Text = ready ? "Face sign-in is ready" : "Face sign-in needs setup";
+            verdict.Text = ready ? "Setup checks passed" : "Face sign-in needs setup";
             verdictNote.Text = ready ? "Your profile and sign-in service are ready." :
                 profile.Text != "Saved" ? "Start by creating a face profile on this PC." :
                 credentials.Text != "Saved" ? "Save your sign-in credential in Setup." :
                 daemon.Text == "Needs enrollment" ? "Complete face enrollment in Setup." :
-                provider.Text != "Registered" ? "Register the credential provider in Settings." : "Check the face service in Settings.";
+                provider.Text != "Registered" ? "Install Windows sign-in from Setup." : "Use Install in Setup to repair the face service.";
             foreach (var (value, dot) in checks)
                 dot.Background = new SolidColorBrush(value.Text switch {
                     "Saved" or "Running" or "Registered" => Windows.UI.Color.FromArgb(255,28,132,91),
@@ -156,7 +167,11 @@ public sealed partial class MainWindow
                 });
         }
         catch (Exception ex) { Notify(ex.Message, true); }
-        finally { updating = false; }
+        finally
+        {
+            updating = false;
+            if (tab == 0 && daemon.Text == "Checking…" && !notice.IsOpen) _ = Refresh();
+        }
     }
 
 

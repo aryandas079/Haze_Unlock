@@ -9,6 +9,7 @@ public sealed partial class AboutView : UserControl
     public AboutView()
     {
         InitializeComponent();
+        ProductTitle.Children.Add(MainWindow.Info("Haze Unlock", "Face sign-in and automatic locking for Windows. Face processing runs locally on this PC."));
         Mark.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "HazeUnlock.png")));
         static Microsoft.UI.Xaml.Media.Imaging.BitmapImage Brand(string name) =>
             new(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", name + ".png")));

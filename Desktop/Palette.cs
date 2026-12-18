@@ -26,6 +26,7 @@ internal static class Palette
 
     public static void Load()
     {
+        Accent = DefaultAccent;
         try
         {
             if (File.Exists(ThemeFile) && JsonNode.Parse(File.ReadAllText(ThemeFile))?["accent"]?.ToString() is string hex

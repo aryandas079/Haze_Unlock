@@ -6,6 +6,31 @@ namespace HazeUnlock;
 
 public sealed partial class MainWindow
 {
+    internal static Button Info(string title, string details, UIElement? extra = null)
+    {
+        var content = Stack(Label(title, 15, true), Label(details));
+        content.MaxWidth = 300;
+        content.Spacing = 8;
+        if (extra != null) content.Children.Add(extra);
+        var button = new Button {
+            Content = Icon("\uE946", 16), Width = 28, Height = 28, MinWidth = 0, MinHeight = 0,
+            Padding = new Thickness(0), Background = Palette.ClearBrush(), BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(14), VerticalAlignment = VerticalAlignment.Center,
+            Flyout = new Flyout { Content = content }
+        };
+        var name = "More about " + title;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        ToolTipService.SetToolTip(button, name);
+        return button;
+    }
+
+    static StackPanel WithInfo(string label, string details, int size = 14)
+    {
+        var row = Actions(Label(label, size, true), Info(label, details));
+        row.Spacing = 4;
+        return row;
+    }
+
     static SolidColorBrush Hairline() => new(Windows.UI.Color.FromArgb(32, 18, 27, 33));
 
     static Border SectionFrame(UIElement child, int inset = 16) => new()

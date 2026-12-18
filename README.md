@@ -56,17 +56,29 @@ The project combines low-level Windows operating system internals with modern de
   - True 3D depth volume planarity verification (rejects flat 2D presentations)
 - **Consecutive 3s Blink & Instant Presence Detection**: Samples consecutively every 3 seconds with instant Frame-1 detection (and a Frame-2 double-take fallback for exposure settling), releasing the camera immediately after each check so the webcam LED turns off.
 - **Immediate Activity-Aware Walk-Away Auto-Lock**: Tracks continuous wall-clock absence time (filtering out sensor noise/phantom detections) and locks the workstation immediately once the configured timeout elapses. Active typing or mouse input resets the timer so the PC never locks prematurely while in use.
-- **Auto-Starts on Boot and Restart**: Automatically active when turning on your PC from shutdown or after rebooting.
+- **Desktop startup** runs the face service after Windows sign-in. The legacy scripts use a boot task.
 
 ---
 
-## Quick Start: One-Click Installation
+## Set up Haze in the desktop app
 
-The entire setup is unified into a single script:
+Open **Haze Unlock → Setup**. If the camera components are missing, select **Prepare components**. This checks the installed components first and skips the package installer when they already work. If needed, it uses Python 3.12 and downloads dependencies from `requirements.txt`.
+
+1. Select a camera and choose **Start setup**. Follow all seven prompts. Stopping early keeps the previous profile.
+2. Choose **Save PIN** and confirm your current Windows PIN (4–63 English letters, digits or symbols without spaces). Haze keeps an encrypted copy for automatic entry after a match. To change your actual PIN, follow the link to Windows sign-in options. Saving a copy does not check it against Windows.
+3. Choose **Install** and approve the Windows administrator prompt. This uses the saved enrollment, registers the provider, replaces older Haze startup tasks, and starts the face service. Newly saved desktop PINs use current-user DPAPI. After a reboot, sign in through Windows first. Haze starts in your session for subsequent unlocks.
+
+Use **Camera → Test face** to check recognition locally. This test does not verify a PIN or a lock-screen unlock. Keep another Windows sign-in method available.
+
+**Settings → Advanced** offers separate controls for the sign-in provider and background services. **Deregister** keeps the profile and services. **Uninstall** removes Windows integration and startup while keeping the app and enrollment. **Setup → Set up from the beginning** checks components before erasing the saved Haze credentials, face profile and preferences. After cleanup, choose **Start camera** in the first step or **Later** to come back. Photos and the Windows PIN are unchanged.
+
+## Legacy batch installation
+
+The following scripts use a separate, machine-wide startup configuration. Avoid mixing them with the desktop setup. The legacy scripts can stop unrelated Python processes.
 
 ### 1. Download or Clone the Repository
 ```powershell
-git clone https://github.com/aryandas079/Windows-Hello-Refined.git "Haze Unlock"
+git clone https://github.com/aryandas079/Haze_Unlock.git "Haze Unlock"
 cd "Haze Unlock"
 ```
 
@@ -180,7 +192,7 @@ flowchart TD
 
 Contributions are welcome. We are actively seeking input from the computer vision and security community to further harden RGB anti-spoofing against high-res phone screen replays.
 
-- Check out the open issue: **[Strengthen Anti-Spoofing Against Phone Screens](https://github.com/aryandas079/Windows-Hello-Refined/issues)**
+- Check out the open issue: **[Strengthen Anti-Spoofing Against Phone Screens](https://github.com/aryandas079/Haze_Unlock/issues)**
 - Feel free to submit an issue or open a Pull Request with improvements to `engine/face_engine.py`.
 
 ---
