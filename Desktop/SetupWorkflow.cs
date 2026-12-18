@@ -78,8 +78,8 @@ public sealed partial class MainWindow
         var settings = new HyperlinkButton { Content = "Create or change your PIN in Windows", Padding = new Thickness(0,6,0,6),
             NavigateUri = new Uri("ms-settings:signinoptions") };
         var info = Info("Saving your PIN",
-            "Enter the PIN you use to unlock Windows. Use 4–63 English letters, digits or symbols without spaces. Saving replaces the previous Haze credential. Only Windows can change or verify your PIN.", settings);
-        var panel = Stack(Actions(Label("Haze saves an encrypted copy for face sign-in.", 13), info), pin, repeat, error);
+            "Use the PIN you unlock Windows with: 4–63 English letters, digits or symbols without spaces. Haze saves an encrypted copy for face sign-in and replaces any earlier one. Only Windows can change or verify your PIN.", settings);
+        var panel = Stack(Actions(Label("Enter your device PIN.", 13), info), pin, repeat, error);
         panel.Spacing = 10;
         var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = guided ? "Step 2 of 3 · Save PIN" : "Save PIN for Haze",
             Content = panel, PrimaryButtonText = "Save PIN", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
