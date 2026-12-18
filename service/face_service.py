@@ -510,12 +510,12 @@ class FaceDaemon:
         reply.update({"status_text": decision.status, "low_light": low_light, "fill_light": bool(fill_light),
                       "latency_ms": round(latency)})
         if status == "verified":
+            # The unlock sound plays here, in this long-running process. The sign-in provider used to
+            # play it, but LogonUI closes as soon as Windows unlocks (often under a second after this
+            # reply), which cut the sound off. "none" tells the provider not to play a second copy.
+            self._unlock_sound()
+            reply["sound"] = "none"
             # Only a VERIFIED decision, bound to this nonce and account, ever carries the secret.
-            try:
-                from service.sound_config import load_sound
-                reply["sound"] = load_sound()
-            except Exception:
-                pass
             reply["username"] = self.profile.get("username", "")
             creds = load_credentials(expected_sid=session.user_sid)
             if creds:
@@ -526,12 +526,26 @@ class FaceDaemon:
             self._failure_sound()
         return reply
 
+    def _unlock_sound(self):
+        try:
+            from service.sound_config import load_sound, play_preview
+            self._play("Unlock", load_sound(), play_preview)
+        except Exception as exc:
+            log_service(f"Unlock sound could not play: {exc}")
+
     def _failure_sound(self):
         try:
             from service.sound_config import load_failure_sound, play_preview
-            play_preview(load_failure_sound())
+            self._play("Failure", load_failure_sound(), play_preview)
         except Exception as exc:
             log_service(f"Failure sound could not play: {exc}")
+
+    @staticmethod
+    def _play(kind, choice, play):
+        # Played by this service, which keeps running in the signed-in session after Windows unlocks.
+        if choice and choice != "none":
+            log_service(f"{kind} sound: {os.path.basename(choice)}")
+        play(choice)
 
     # ------------------------------------------------------------------
     # Requests

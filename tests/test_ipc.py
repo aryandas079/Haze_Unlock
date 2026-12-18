@@ -170,6 +170,7 @@ def daemon():
         d.integrity = mock.Mock(check=mock.Mock(return_value=CameraTrust("trusted", "cam", "hardware_device")),
                                 last=None)
         d._failure_sound = mock.Mock()
+        d._unlock_sound = mock.Mock()
         ScriptedRun.final_state = State.VERIFIED
         yield d
 
@@ -362,3 +363,39 @@ def test_unlock_puts_the_brightness_back_at_once(daemon):
     daemon._end_illumination()
     assert not daemon._illuminating()
     daemon.brightness.restore.assert_called_once()
+
+
+def test_the_service_plays_the_unlock_sound_not_the_provider(daemon):
+    # LogonUI closes as Windows unlocks and cut the provider's sound off, so the service plays it.
+    reply = daemon.handle_request(verify_request(), client_is_system=True)
+    assert reply["status"] == "verified" and reply["sound"] == "none"
+    daemon._unlock_sound.assert_called_once()
+    ScriptedRun.final_state = State.REJECTED
+    daemon.handle_request(verify_request(), client_is_system=True)
+    daemon._unlock_sound.assert_called_once()
+
+
+def _fake_sound_config(load, load_failure=None):
+    import types
+    module = types.ModuleType("service.sound_config")
+    module.load_sound = lambda: load
+    module.load_failure_sound = lambda: load_failure
+    module.play_preview = mock.Mock()
+    return module
+
+
+def test_unlock_sound_plays_the_chosen_sound():
+    module = _fake_sound_config(r"C:\Windows\Media\Glow.wav")
+    with mock.patch.dict(sys.modules, {"service.sound_config": module}), \
+            mock.patch.object(face_service, "log_service"):
+        face_service.FaceDaemon._unlock_sound(face_service.FaceDaemon)
+    module.play_preview.assert_called_once_with(r"C:\Windows\Media\Glow.wav")
+
+
+def test_failure_sound_plays_the_chosen_sound_and_silent_plays_nothing():
+    for choice in (r"C:\Windows\Media\Ding.wav", "none"):
+        module = _fake_sound_config(None, choice)
+        with mock.patch.dict(sys.modules, {"service.sound_config": module}), \
+                mock.patch.object(face_service, "log_service"):
+            face_service.FaceDaemon._failure_sound(face_service.FaceDaemon)
+        module.play_preview.assert_called_once_with(choice)
