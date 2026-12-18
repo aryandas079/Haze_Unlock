@@ -119,7 +119,9 @@ class SetupTests(TestCase):
 
     def test_preview_size_and_camera_selection(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        self.assertEqual(camera.display_frame(frame).shape, (450, 800, 3))
+        self.assertEqual(camera.display_frame(frame).shape, (720, 1280, 3))   # 720p is sent unchanged
+        wide = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(camera.display_frame(wide).shape, (720, 1280, 3))    # larger frames scale to 1280
         config = self.root / "config.json"
         with mock.patch.object(presence_config, "CONFIG_FILE", config):
             for val, expected in [(5, 5), (16, 0), (-1, 0), ("unknown", 0)]:
