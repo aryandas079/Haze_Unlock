@@ -1,0 +1,41 @@
+{
+  "source": "https://github.com/minivision-ai/Silent-Face-Anti-Spoofing",
+  "license": "Apache-2.0",
+  "tolerances": {
+    "logit": 0.001,
+    "probability": 0.0001
+  },
+  "torch": "2.16.0+cu132",
+  "models": {
+    "minifasnet_v2_2.7_80x80.onnx": {
+      "onnxruntime_logit": 3.814697265625e-06,
+      "opencv_logit": 3.814697265625e-06,
+      "onnxruntime_probability": 1.1920928955078125e-07,
+      "opencv_probability": 1.1920928955078125e-07,
+      "argmax_agreement": "67/67",
+      "passed": true,
+      "weights": "2.7_80x80_MiniFASNetV2.pth",
+      "weights_sha256": "a5eb02e1843f19b5386b953cc4c9f011c3f985d0ee2bb9819eea9a142099bec0",
+      "onnx_sha256": "ecd1cbb51bf02ef140c36dc6c9e9113cb3b5eaec22ed10a80579b42cadc0f43e",
+      "architecture": "MiniFASNetV2",
+      "crop_scale": 2.7,
+      "real_crops": 3,
+      "random_inputs": 64
+    },
+    "minifasnet_v1se_4.0_80x80.onnx": {
+      "onnxruntime_logit": 2.6226043701171875e-06,
+      "opencv_logit": 3.6954879760742188e-06,
+      "onnxruntime_probability": 6.258487701416016e-07,
+      "opencv_probability": 3.5762786865234375e-07,
+      "argmax_agreement": "67/67",
+      "passed": true,
+      "weights": "4_0_0_80x80_MiniFASNetV1SE.pth",
+      "weights_sha256": "84ee1d37d96894d5e82de5a57df044ef80a58be2b218b5ed7cdfd875ec2f5990",
+      "onnx_sha256": "768a414163a35367ae73670f8665a33f6e9c30ecc831a7477e3eaeb820e6c923",
+      "architecture": "MiniFASNetV1SE",
+      "crop_scale": 4.0,
+      "real_crops": 3,
+      "random_inputs": 64
+    }
+  }
+}

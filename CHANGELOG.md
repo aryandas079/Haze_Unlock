@@ -2,7 +2,45 @@
 
 All notable changes to Haze Unlock are documented here.
 
-## Unreleased
+## 2.0.0 (HazePAD), unreleased
+
+Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what changed and why, and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
+
+### Added
+- Settings: Open on startup toggle (Services). It starts the face service and a minimized app through two sign-in scheduled tasks, so face unlock is ready within seconds of a restart. Uninstall now removes the Windows integration, startup entry, saved face, PIN and settings. Start over installs missing components first, including Python 3.12 through winget when none is found.
+- Lock screen: the sign-in provider moves the clock page to the PIN page 3 s after the lock appears and keeps scanning while locked. The camera rests while the display is off. It only types while Windows reports a locked session (never into UAC prompts), and stops after a saved PIN fails.
+- HazePAD: quality gate, two passive MiniFASNet models (converted to ONNX and checked against PyTorch), graded screen and print cues, temporal liveness (parallax, blinks, planar and handheld-display detection, frame integrity), randomised challenges when uncertain, camera integrity checks, and an experimental illumination module that is off and not used for decisions.
+- One fail-closed decision engine with explicit states, shared by Windows sign-in, Test face and the command-line test.
+- Multi-frame SFace identity with curated templates (up to 40).
+- Liveness-checked enrolment with measured pose and expression, and a Windows confirmation before replacing a profile or enrolling where a PIN is saved.
+- Protocol v2 between the provider and the face service: nonce, SID, session id and expiry on every reply, server identity check by the provider, strict JSON parsing, streamed progress and challenge prompts.
+- Retry limits with growing pauses; a normal Windows sign-in clears them.
+- Camera manager with named leases and a newest-frame capture worker.
+- Model manifest with SHA-256 checks before loading.
+- Settings > Security and liveness in the desktop app.
+- `tools/benchmark.py`, `tools/pad_trial.py`, `training/evaluate.py` (APCER, BPCER, FMR with Wilson intervals) and `training/calibrate.py`.
+- Documentation: architecture, HazePAD, threat model, benchmarks, migration and recovery.
+
+### Changed
+- Profiles and saved credentials use current-user DPAPI with entropy, are bound to the user's SID, are stored as JSON and replaced atomically. 1.x files are migrated through a restricted loader.
+- The provider no longer starts Python, types into credential dialogs only when an administrator allows it, refuses the change-password scenario, and says "Face verified" instead of "Welcome".
+- `install.bat` stages the DLL in Program Files and no longer creates a SYSTEM boot task.
+- The failure sound plays only when a face was seen and not accepted.
+- Diagnostics and replies no longer contain similarity percentages or scores.
+
+### Removed
+- Single-frame approval, the landmark-free "biological skin" fallback, and decisions based on MediaPipe's inferred depth.
+
+### Known limitations
+- The committed provider DLL is the 1.x build until rebuilt.
+- No anti-spoofing error rates are claimed yet; they need physical testing.
+
+## Documentation (unreleased)
+
+- README redesign with screenshots and a quick start.
+- Added PRIVACY.md, SUPPORT.md, an expanded CONTRIBUTING.md, CODEOWNERS, `.editorconfig`, Dependabot for pip, and an issue-template chooser.
+
+## Earlier unreleased changes
 
 - Added standard contribution, security, conduct, issue-template, and pull-request documentation.
 - Added configurable walk-away auto-lock presets.

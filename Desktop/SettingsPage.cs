@@ -274,7 +274,39 @@ public sealed partial class MainWindow
         var faceText = Muted("Checking…", 12);
         var guardDot = StatusDot();
         var guardText = Muted("Checking…", 12);
+        // Open on startup: Task Scheduler starts the face service and the app the moment you sign in.
+        var openOnStartup = new ToggleSwitch { IsOn = AutoStart.Enabled(), OnContent = "On", OffContent = "Off" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openOnStartup, "Open on startup");
+        bool startupReverting = false;
+        openOnStartup.Toggled += async (_, _) =>
+        {
+            if (startupReverting) return;
+            bool want = openOnStartup.IsOn;
+            openOnStartup.IsEnabled = false;
+            try
+            {
+                bool startedNow = await Task.Run(() =>
+                {
+                    AutoStart.Set(want);
+                    return want && AutoStart.StartServiceNow();
+                });
+                FlashSaved();
+                Notify(want ? (startedNow ? "Haze now starts as soon as you sign in. The face service is starting now."
+                                          : "Haze now starts as soon as you sign in.") :
+                    "Haze will not start with Windows. Face unlock stays off after a restart until you start it.");
+            }
+            catch (Exception ex)
+            {
+                startupReverting = true;
+                openOnStartup.IsOn = !want;
+                startupReverting = false;
+                Notify("Could not change startup: " + ex.Message, true);
+            }
+            finally { openOnStartup.IsEnabled = true; }
+        };
+
         var servicesSection = SettingsSection("SERVICES",
+            SettingsRow("Open on startup", Muted("Starts Haze the moment you sign in, so face unlock is ready within seconds after a restart. The app opens minimized in the taskbar."), openOnStartup),
             SettingsRow("Face service", faceText,
                 ButtonFor("Restart face service", () => Manage("Restarting the face service…", RestartService)), faceDot),
             SettingsRow("Walk-away guard", guardText,
@@ -294,7 +326,7 @@ public sealed partial class MainWindow
             Header = Label("Advanced", 14, true),
             Content = Stack(
                 SettingsRow("Credential provider", Muted("Register adds Haze to Windows sign-in. Deregister removes it and keeps your saved setup."), Actions(Registration(false), Registration(true))),
-                SettingsRow("Installation", Muted("Install sets up Windows integration and startup. Uninstall keeps your saved profile and PIN."), Actions(Installer(false), Installer(true)))),
+                SettingsRow("Installation", Muted("Install sets up Windows integration and startup. Uninstall removes all of it, the Python components Haze installed, the log, and your saved face, PIN and settings."), Actions(Installer(false), Installer(true)))),
             IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 0, 0, 0)), Margin = new Thickness(0, 4, 0, 0)
@@ -307,6 +339,7 @@ public sealed partial class MainWindow
         column.Children.Add(appearanceSection);
         column.Children.Add(windowsSection);
         column.Children.Add(servicesSection);
+        column.Children.Add(SecuritySection());
         column.Children.Add(advanced);
         body.Children.Add(column);
     }

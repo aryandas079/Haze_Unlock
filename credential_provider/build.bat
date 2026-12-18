@@ -21,10 +21,10 @@ echo Compiling Modern V2 FaceCredentialProvider.dll (x64)...
 cd /d "%~dp0"
 
 cl.exe /O2 /Oi /EHsc /std:c++17 /W3 /D_USRDLL /D_WINDLL /DUNICODE /D_UNICODE ^
-    FaceCredentialProvider.cpp FaceCredential.cpp FaceOverlay.cpp dllmain.cpp ^
+    FaceCredentialProvider.cpp FaceCredential.cpp FaceOverlay.cpp SecureIpc.cpp dllmain.cpp ^
     /link /DLL /DEF:FaceCredentialProvider.def ^
     /OUT:FaceCredentialProvider.dll ^
-    user32.lib advapi32.lib gdi32.lib shlwapi.lib ole32.lib secur32.lib gdiplus.lib wtsapi32.lib credui.lib winmm.lib dwmapi.lib
+    user32.lib advapi32.lib gdi32.lib shlwapi.lib ole32.lib secur32.lib gdiplus.lib wtsapi32.lib credui.lib winmm.lib dwmapi.lib bcrypt.lib
 
 if %ERRORLEVEL% equ 0 (
     echo.

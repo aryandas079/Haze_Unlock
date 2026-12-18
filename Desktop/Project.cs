@@ -31,7 +31,9 @@ internal static class Project
     public static int CameraIndex => Settings()["camera_index"] is JsonValue item
         && item.TryGetValue<int>(out var value) && value is >= 0 and <= 15 ? value : 0;
 
-    public static void ClearSetup()
+    // everything also removes the settings an install writes (security options, brightness bookkeeping),
+    // which a "Start over" keeps because they are not part of enrollment.
+    public static void ClearSetup(bool everything = false)
     {
         var dir = FileAt("data");
         if (!Directory.Exists(dir)) return;
@@ -40,6 +42,9 @@ internal static class Project
         foreach (var name in new[] { "credentials.enc", "face_profile.enc", "config.json", "presence_config.json",
                                      "theme.json", "capture.request" })
             File.Delete(Path.Combine(dir, name));
+        if (everything)
+            foreach (var name in new[] { "hazepad_config.json", "brightness_restore.json" })
+                File.Delete(Path.Combine(dir, name));
         foreach (var pending in Directory.EnumerateFiles(dir, "haze-*.pending")) File.Delete(pending);
     }
 

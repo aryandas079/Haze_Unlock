@@ -12,6 +12,7 @@ MODULES = {
     "mediapipe": ("mediapipe", "mediapipe.tasks.python.vision"),
     "pywin32": ("win32api", "win32crypt", "win32pipe", "win32security"),
     "pywebview": ("webview",),
+    "onnxruntime": ("onnxruntime",),
 }
 
 

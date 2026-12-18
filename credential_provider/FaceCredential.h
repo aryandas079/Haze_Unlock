@@ -48,13 +48,33 @@ public:
 
     void Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, FaceCredentialProvider* pProvider, LPCWSTR pszUserSid);
     void StartVerification();
+    void DetachProvider();  // the provider is going away; this credential may live on briefly
     BOOL IsVerified() const { return m_bVerified; }
     BOOL HasValidPassword() const { return m_hasPassword; }
     BOOL HasPin() const { return wcslen(m_pin) > 0; }
 
 private:
+    enum VerifyOutcome { VO_VERIFIED, VO_FAILED, VO_NO_FACE, VO_LOCKED_OUT, VO_SIGNIN_REQUIRED, VO_UNAVAILABLE, VO_ERROR };
+    struct VerifyReply
+    {
+        WCHAR username[128];
+        WCHAR domain[128];
+        WCHAR secret[128];
+        WCHAR statusText[128];
+        WCHAR sound[MAX_PATH];
+        bool isPin;
+        bool lowLight;
+        bool fillLight;  // Auto-brighten: light the lock screen
+        ULONGLONG retryAfterS;
+    };
+
     static DWORD WINAPI VerificationThread(LPVOID lpParam);
-    void DoVerification();
+    static DWORD WINAPI ClockPageThread(LPVOID lpParam);
+    void DoVerification(LONG generation);
+    bool KeepScanning(LONG generation, bool credUI);
+    void WatchClockPage();
+    VerifyOutcome RequestVerification(VerifyReply* reply);
+    bool Standby(DWORD minMs, DWORD periodicMs, bool credUI, LONG generation);
 
     long m_cRef;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO m_cpus;
@@ -70,6 +90,7 @@ private:
     BOOL m_bVerified;
     HANDLE m_hThread;
     BOOL m_bStopThread;
+    BOOL m_clockWatchStarted;  // once per credential; LogonUI creates one each time the lock screen appears
     CRITICAL_SECTION m_cs;
     FaceOverlay m_overlay;
 };
