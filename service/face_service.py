@@ -167,6 +167,9 @@ def session_locked() -> bool:
         wtsapi.WTSFreeMemory(buffer)
 
 
+# Seconds the lock screen clock page stays up after a lock before the PIN page appears.
+CURTAIN_DELAY_S = 3.0
+
 class FaceDaemon:
     def __init__(self, camera_index=0, *, engine=None, start_threads=True, sid=None, locked_check=None):
         self.camera_index = camera_index
@@ -212,6 +215,17 @@ class FaceDaemon:
             threading.Thread(target=self._run_presence_monitor, daemon=True).start()
 
     @staticmethod
+    def _lift_curtain(user32):
+        time.sleep(CURTAIN_DELAY_S)
+        # Only lift if the workstation is still locked; a quick unlock must not send keys.
+        if _desktop_name() != "Winlogon":
+            return
+        # VK_UP lifts the curtain without typing anything into the PIN box.
+        user32.keybd_event(0x26, 0x48, 1, 0)
+        time.sleep(0.01)
+        user32.keybd_event(0x26, 0x48, 1 | 2, 0)
+
+    @staticmethod
     def _own_sid():
         try:
             return current_user_sid()
@@ -234,12 +248,10 @@ class FaceDaemon:
                 if current is None:
                     continue
                 if current == "Winlogon" and last_desktop not in (None, "Winlogon"):
-                    log_service("Workstation locked. Lifting lock screen curtain with VK_UP...")
-                    time.sleep(0.02)
-                    # VK_UP lifts the curtain without typing anything into the PIN box.
-                    user32.keybd_event(0x26, 0x48, 1, 0)
-                    time.sleep(0.01)
-                    user32.keybd_event(0x26, 0x48, 1 | 2, 0)
+                    # The clock page stays up for CURTAIN_DELAY_S, then moves to the PIN page while
+                    # face verification keeps running in the background.
+                    log_service(f"Workstation locked. Lifting lock screen curtain in {CURTAIN_DELAY_S:.0f} s...")
+                    threading.Thread(target=self._lift_curtain, args=(user32,), daemon=True).start()
                 elif last_desktop == "Winlogon" and current != "Winlogon":
                     # Windows accepted a sign-in (face-assisted or manual): clear retry counters.
                     via_face = time.monotonic() - self.last_face_verified_at < 15.0
