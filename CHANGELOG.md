@@ -7,6 +7,7 @@ All notable changes to Haze Unlock are documented here.
 Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what changed and why, and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
 
 ### Added
+- Uninstall removes everything Haze added: the Windows sign-in provider and its staged files, the sign-in tasks, the Python environment, the log, and your saved face, PIN and settings. Start over installs missing components first, including Python 3.12 through winget when none is found, then goes straight on to face setup.
 - HazePAD: quality gate, two passive MiniFASNet models (converted to ONNX and checked against PyTorch), graded screen and print cues, temporal liveness (parallax, blinks, planar and handheld-display detection, frame integrity), randomised challenges when uncertain, camera integrity checks, and an experimental illumination module that is off and not used for decisions.
 - One fail-closed decision engine with explicit states, shared by Windows sign-in, Test face and the command-line test.
 - Multi-frame SFace identity with curated templates (up to 40).
