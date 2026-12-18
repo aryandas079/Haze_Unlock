@@ -303,6 +303,7 @@ FaceOverlay::FaceOverlay() :
     m_failedTime(0),
     m_bPlayedWinkSound(false),
     m_bLowLight(false),
+    m_bHoldMessage(false),
     m_bFillLight(false),
     m_fillLightTick(0),
     m_lightAlpha(0.0f),
@@ -359,12 +360,21 @@ void FaceOverlay::Show(const WCHAR* username, int scenario)
     LeaveCriticalSection(&m_cs);
 }
 
-void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
+void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText, bool hold)
 {
     EnterCriticalSection(&m_cs);
     m_state = state;
-    if (state == OVERLAY_VERIFIED)
+    m_bHoldMessage = (state == OVERLAY_FAILED) && hold;
+    if (state == OVERLAY_SCANNING)
     {
+        // Back to the eye after a result faded out: the animation fades it in again (it used to
+        // stay invisible for the rest of the lock after the first unsuccessful attempt).
+        m_verifiedTime = 0;
+        m_failedTime = 0;
+    }
+    else if (state == OVERLAY_VERIFIED)
+    {
+        m_fadeAlpha = 1.0f;  // a result shows at once, even right after an earlier one faded out
         m_verifiedTime = GetTickCount();
         m_bPlayedWinkSound = false;
         WCHAR formattedUser[128] = {0};
@@ -386,9 +396,23 @@ void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
     }
     else if (state == OVERLAY_FAILED)
     {
+        m_fadeAlpha = 1.0f;
         m_failedTime = GetTickCount();
         StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), customText ? customText : L"Couldn't recognize face. Use PIN.");
         LogOverlay(L"State changed to OVERLAY_FAILED (%s)", m_statusText);
+    }
+    LeaveCriticalSection(&m_cs);
+}
+
+void FaceOverlay::ResumeScanning()
+{
+    EnterCriticalSection(&m_cs);
+    if (m_state == OVERLAY_FAILED)
+    {
+        m_state = OVERLAY_SCANNING;
+        m_bHoldMessage = false;
+        m_failedTime = 0;
+        LogOverlay(L"Scanning again; the eye returns.");
     }
     LeaveCriticalSection(&m_cs);
 }
@@ -980,6 +1004,16 @@ void FaceOverlay::RunAnimation()
                     m_fadeAlpha = 1.0f - ft;
                 }
             }
+        }
+        else if (curState == OVERLAY_SCANNING && m_fadeAlpha < 1.0f)
+        {
+            // Fade the eye back in over 0.3 s.
+            m_fadeAlpha += 16.0f / 300.0f;
+            if (m_fadeAlpha > 1.0f) m_fadeAlpha = 1.0f;
+        }
+        else if (curState == OVERLAY_FAILED && m_bHoldMessage)
+        {
+            m_fadeAlpha = 1.0f;  // a message that must stay readable (face unlock paused, use your PIN)
         }
         else if (curState == OVERLAY_FAILED && m_failedTime > 0)
         {
