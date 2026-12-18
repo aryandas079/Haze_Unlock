@@ -35,6 +35,11 @@ Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what 
 - The committed provider DLL is the 1.x build until rebuilt.
 - No anti-spoofing error rates are claimed yet; they need physical testing.
 
+## Documentation (unreleased)
+
+- README redesign with screenshots and a quick start.
+- Added PRIVACY.md, SUPPORT.md, an expanded CONTRIBUTING.md, CODEOWNERS, `.editorconfig`, Dependabot for pip, and an issue-template chooser.
+
 ## Earlier unreleased changes
 
 - Added standard contribution, security, conduct, issue-template, and pull-request documentation.
