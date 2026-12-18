@@ -34,16 +34,11 @@ It integrates with Windows sign-in through a native 64-bit C++ Credential Provid
     <td><img src="docs/screenshots/settings.png" alt="Settings"><br><sub><b>Settings.</b> Auto-lock, sounds, low-light help and accent colour. Changes save automatically.</sub></td>
     <td><img src="docs/screenshots/security.png" alt="Security and liveness panel"><br><sub><b>Security and liveness.</b> Model checks, profile, attempts and recent results, with no scores shown.</sub></td>
   </tr>
-  <tr>
-    <td colspan="2" align="center"><img src="docs/screenshots/about.png" alt="About" width="50%"><br><sub><b>About.</b> Credits, privacy summary, license and the service log.</sub></td>
-  </tr>
 </table>
 
-### Unlocking, step by step
+### The Haze animation
 
-<p align="center"><img src="docs/unlock-animation.gif" alt="Animated illustration of the unlock sequence: Scanning face, Checking liveness, Face verified, then the PIN is entered" width="560"></p>
-
-<sub>An illustration built from the real overlay artwork in `assets/`, not a screen recording. The provider shows "Scanning face", then "Checking liveness", then "Face verified", and only then types your saved PIN. If the evidence is missing or unclear, it stops and Windows sign-in stays available.</sub>
+<p align="center"><img src="docs/hello_animation.gif" alt="Haze Unlock face animation: a scanning arc spins into a smiling face that winks and says hello" width="360"></p>
 
 The lock-screen overlay is drawn by the native provider (an animated eye plus status such as "Scanning face" and "Face verified"). Windows may show it on the PIN page instead of the clock page.
 
