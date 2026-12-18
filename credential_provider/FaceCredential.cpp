@@ -8,7 +8,9 @@
 #include <wtsapi32.h>
 #include <sddl.h>
 #include <ntsecapi.h>
+#include <powrprof.h>
 
+#pragma comment(lib, "powrprof.lib")
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "wtsapi32.lib")
 #pragma comment(lib, "secur32.lib")
@@ -35,8 +37,132 @@ static void LogMsg(const WCHAR* fmt, ...)
 }
 
 static bool IsCredUIDialogOpen();
+static bool IsLockScreenDesktop();
 static void SimulatePinInput(LPCWSTR pszPin, bool bIsCredUI = false);
 static void FastSendKey(WORD vk, bool bExtended = false);
+
+// ---------------------------------------------------------------------------------------------
+// Lock-screen state shared by every credential in this LogonUI process
+// ---------------------------------------------------------------------------------------------
+// LogonUI starts at lock and exits after unlock, so these reset with every lock.
+
+static volatile LONG g_scanGeneration = 0;     // the newest face-check loop wins; older ones end
+static volatile LONG g_pinEntryFailed = 0;     // a typed PIN did not unlock: never type it again
+static volatile LONG g_displayWatch = 0;
+static volatile LONG g_displayState = -1;      // GUID_CONSOLE_DISPLAY_STATE: 0 off, 1 on, 2 dimmed
+static volatile LONG g_displayWakes = 0;       // off -> on transitions
+
+static ULONG CALLBACK DisplayStateChanged(PVOID, ULONG type, PVOID setting)
+{
+    if (type != PBT_POWERSETTINGCHANGE || !setting) return 0;
+    const POWERBROADCAST_SETTING* change = static_cast<const POWERBROADCAST_SETTING*>(setting);
+    if (change->PowerSetting != GUID_CONSOLE_DISPLAY_STATE || change->DataLength < sizeof(DWORD)) return 0;
+    LONG state = (LONG)*reinterpret_cast<const DWORD*>(change->Data);
+    LONG previous = InterlockedExchange(&g_displayState, state);
+    if (state == 1 && previous == 0) InterlockedIncrement(&g_displayWakes);
+    return 0;
+}
+
+// Follows the display for the rest of this LogonUI: the face check rests the camera while the
+// screen is off, and a wake brings the PIN page back.
+static void EnsureDisplayWatch()
+{
+    if (InterlockedCompareExchange(&g_displayWatch, 1, 0) != 0) return;
+    HMODULE pinned = nullptr;  // the callback lives in this DLL, so keep it loaded until LogonUI exits
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&DisplayStateChanged), &pinned);
+    static DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS subscribe = { DisplayStateChanged, nullptr };
+    HPOWERNOTIFY handle = nullptr;
+    if (PowerSettingRegisterNotification(&GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_CALLBACK, &subscribe,
+                                         reinterpret_cast<PHPOWERNOTIFY>(&handle)) != ERROR_SUCCESS)
+    {
+        LogMsg(L"Display notifications unavailable; the face check runs whether or not the screen is on.");
+    }
+}
+
+// True while Windows reports this session locked, whichever desktop is showing: the clock page
+// and the PIN page can sit on different desktops.
+static bool SessionLocked()
+{
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return false;
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSSessionInfoEx, &buffer, &bytes))
+        return false;
+    bool locked = false;
+    if (buffer && bytes >= sizeof(WTSINFOEXW))
+    {
+        const WTSINFOEXW* info = reinterpret_cast<const WTSINFOEXW*>(buffer);
+        locked = info->Level == 1 && info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+    }
+    WTSFreeMemory(buffer);
+    return locked;
+}
+
+static bool OnLockScreen()
+{
+    // Polled often by waiting loops: ask Windows at most every 300 ms.
+    static volatile LONGLONG checkedAt = 0;
+    static volatile LONG cached = 0;
+    ULONGLONG now = GetTickCount64();
+    if (checkedAt && now - (ULONGLONG)checkedAt < 300) return cached != 0;
+    // Windows' own session state only. The Winlogon desktop also hosts User Account Control prompts, so
+    // being on it proves nothing: a face check that outlives the lock must never type into one.
+    bool value = SessionLocked();
+    cached = value ? 1 : 0;
+    checkedAt = (LONGLONG)now;
+    return value;
+}
+
+static DWORD LastInputTick()
+{
+    LASTINPUTINFO info = { sizeof(info) };
+    return GetLastInputInfo(&info) ? info.dwTime : 0;
+}
+
+static DWORD WINAPI InputDesktopKeyThread(LPVOID lpParam)
+{
+    WORD vk = (WORD)(ULONG_PTR)lpParam;
+    // A fresh thread can join whichever desktop is taking input right now.
+    HDESK hDesk = OpenInputDesktop(0, FALSE, GENERIC_ALL);
+    if (!hDesk) hDesk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_SWITCHDESKTOP);
+    if (hDesk) SetThreadDesktop(hDesk);
+    FastSendKey(vk, vk == VK_UP);
+    if (hDesk) CloseDesktop(hDesk);
+    return 0;
+}
+
+static void SendKeyToInputDesktop(WORD vk)
+{
+    HANDLE hThread = CreateThread(NULL, 0, InputDesktopKeyThread, (LPVOID)(ULONG_PTR)vk, 0, NULL);
+    if (hThread)
+    {
+        WaitForSingleObject(hThread, 1000);
+        CloseHandle(hThread);
+    }
+}
+
+// Lifts the clock page if it is showing and waits for the PIN page. Up arrow never types a
+// character, so it is safe wherever it lands.
+static bool BringUpPinPage(DWORD waitMs)
+{
+    // Never on an unlocked session: the Winlogon desktop also shows UAC prompts.
+    if (!SessionLocked()) return false;
+    if (IsLockScreenDesktop()) return true;
+    SendKeyToInputDesktop(VK_UP);
+    ULONGLONG start = GetTickCount64();
+    while (GetTickCount64() - start < waitMs)
+    {
+        Sleep(50);
+        if (SessionLocked() && IsLockScreenDesktop())
+        {
+            Sleep(250);  // let the PIN box take focus
+            return true;
+        }
+    }
+    return false;
+}
 
 static LPWSTR QueryActiveSessionUserSid()
 {
@@ -168,7 +294,8 @@ FaceCredential::FaceCredential() :
     m_bVerified(FALSE),
     m_hasPassword(FALSE),
     m_hThread(nullptr),
-    m_bStopThread(FALSE)
+    m_bStopThread(FALSE),
+    m_clockWatchStarted(FALSE)
 {
     InitializeCriticalSection(&m_cs);
     StringCchCopyW(m_username, ARRAYSIZE(m_username), L"Aryan");
@@ -184,9 +311,10 @@ FaceCredential::~FaceCredential()
     LogMsg(L"FaceCredential destructor called");
     m_bStopThread = TRUE;
     m_overlay.Hide();
+    // The face-check thread holds a reference, so it has already finished by now.
     if (m_hThread)
     {
-        WaitForSingleObject(m_hThread, 1000);
+        if (GetThreadId(m_hThread) != GetCurrentThreadId()) WaitForSingleObject(m_hThread, 1000);
         CloseHandle(m_hThread);
         m_hThread = nullptr;
     }
@@ -291,15 +419,11 @@ HRESULT FaceCredential::UnAdvise()
 {
     LogMsg(L"FaceCredential::UnAdvise called");
     EnterCriticalSection(&m_cs);
+    // On the lock screen the face check carries on while the PC stays locked (LogonUI releases
+    // its sign-in providers whenever it returns to the clock page). Credential dialogs stop here.
     m_bStopThread = TRUE;
     m_bVerified = FALSE;
     m_overlay.Hide();
-    if (m_hThread)
-    {
-        WaitForSingleObject(m_hThread, 300);
-        CloseHandle(m_hThread);
-        m_hThread = nullptr;
-    }
     if (m_pEvents)
     {
         m_pEvents->Release();
@@ -325,23 +449,66 @@ void FaceCredential::StartVerification()
         }
     }
 
+    if (m_cpus != CPUS_CREDUI) EnsureDisplayWatch();
+
     if (!m_hThread)
     {
         LogMsg(L"Starting verification thread (scenario=%d)...", m_cpus);
         m_overlay.Show(m_username, (int)m_cpus);
-        m_hThread = CreateThread(NULL, 0, VerificationThread, this, 0, NULL);
+        // The thread keeps this credential and the DLL alive until it returns, so it can outlive
+        // LogonUI's own references while the PC stays locked.
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&FaceCredential::VerificationThread), &self);
+        AddRef();
+        LONG generation = InterlockedIncrement(&g_scanGeneration);
+        void** params = new void*[3]{ this, self, (void*)(LONG_PTR)generation };
+        m_hThread = CreateThread(NULL, 0, VerificationThread, params, 0, NULL);
+        if (!m_hThread)
+        {
+            delete[] params;
+            if (self) FreeLibrary(self);
+            Release();
+        }
     }
     else
     {
         LogMsg(L"StartVerification: thread already active, re-arming overlay...");
         m_overlay.Show(m_username, (int)m_cpus);
     }
+
+    // Lock and sign-in screens only: credential dialogs have no clock page.
+    if (m_cpus != CPUS_CREDUI && m_pszUserSid && !m_clockWatchStarted)
+    {
+        // The watcher holds a reference to this credential and to the DLL until it returns.
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&FaceCredential::ClockPageThread), &self);
+        AddRef();
+        void** params = new void*[2]{ this, self };
+        HANDLE hWatch = CreateThread(NULL, 0, ClockPageThread, params, 0, NULL);
+        if (hWatch)
+        {
+            m_clockWatchStarted = TRUE;
+            CloseHandle(hWatch);
+        }
+        else
+        {
+            delete[] params;
+            if (self) FreeLibrary(self);
+            Release();
+        }
+    }
     LeaveCriticalSection(&m_cs);
 }
 
 DWORD WINAPI FaceCredential::VerificationThread(LPVOID lpParam)
 {
-    FaceCredential* pThis = reinterpret_cast<FaceCredential*>(lpParam);
+    void** params = static_cast<void**>(lpParam);
+    FaceCredential* pThis = static_cast<FaceCredential*>(params[0]);
+    HMODULE self = static_cast<HMODULE>(params[1]);
+    LONG generation = (LONG)(LONG_PTR)params[2];
+    delete[] params;
     HDESK hInputDesk = OpenInputDesktop(0, FALSE, GENERIC_ALL);
     if (!hInputDesk)
     {
@@ -351,19 +518,36 @@ DWORD WINAPI FaceCredential::VerificationThread(LPVOID lpParam)
     {
         SetThreadDesktop(hInputDesk);
     }
-    pThis->DoVerification();
+    pThis->DoVerification(generation);
     if (hInputDesk)
     {
         CloseDesktop(hInputDesk);
     }
     EnterCriticalSection(&pThis->m_cs);
-    if (pThis->m_hThread)
+    if (pThis->m_hThread && GetThreadId(pThis->m_hThread) == GetCurrentThreadId())
     {
         CloseHandle(pThis->m_hThread);
         pThis->m_hThread = nullptr;
     }
     LeaveCriticalSection(&pThis->m_cs);
+    pThis->Release();
+    if (self) FreeLibraryAndExitThread(self, 0);
     return 0;
+}
+
+// Whether this face-check loop should keep going.
+bool FaceCredential::KeepScanning(LONG generation, bool credUI)
+{
+    if (generation != g_scanGeneration) return false;  // a newer sign-in screen took over
+    if (m_bStopThread) return !credUI && OnLockScreen();
+    return true;
+}
+
+void FaceCredential::DetachProvider()
+{
+    EnterCriticalSection(&m_cs);
+    m_pProvider = nullptr;
+    LeaveCriticalSection(&m_cs);
 }
 
 static HBITMAP CreatePARGBDIB(int width, int height, void** ppvBits)
@@ -1019,12 +1203,12 @@ FaceCredential::VerifyOutcome FaceCredential::RequestVerification(VerifyReply* r
 }
 
 // Waits for a wake trigger (mouse, keys) or minMs/periodic re-scan. Returns false when stopping.
-bool FaceCredential::Standby(DWORD minMs, DWORD periodicMs, bool credUI)
+bool FaceCredential::Standby(DWORD minMs, DWORD periodicMs, bool credUI, LONG generation)
 {
     POINT lastCursor = {0, 0};
     GetCursorPos(&lastCursor);
     ULONGLONG start = GetTickCount64();
-    while (!m_bStopThread && !m_bVerified)
+    while (KeepScanning(generation, credUI) && !m_bVerified)
     {
         Sleep(30);
         if (credUI && !IsCredUIDialogOpen()) return true;
@@ -1046,7 +1230,94 @@ bool FaceCredential::Standby(DWORD minMs, DWORD periodicMs, bool credUI)
     return false;
 }
 
-void FaceCredential::DoVerification()
+// ---------------------------------------------------------------------------------------------
+// Clock page -> PIN page
+// ---------------------------------------------------------------------------------------------
+// The lock screen opens on its clock page, and Windows returns to it whenever the display turns
+// off. Three seconds after the lock screen appears, and three seconds after each display wake,
+// move to the PIN page so the saved PIN can go in the moment the face matches. The face check
+// runs on its own thread and carries on throughout.
+
+static volatile LONGLONG g_lastClockLift = 0;  // GetTickCount64 of the last lift in this LogonUI
+static volatile LONG g_clockGeneration = 0;    // one watcher at a time: the newest credential's
+
+DWORD WINAPI FaceCredential::ClockPageThread(LPVOID lpParam)
+{
+    void** params = static_cast<void**>(lpParam);
+    FaceCredential* pThis = static_cast<FaceCredential*>(params[0]);
+    HMODULE self = static_cast<HMODULE>(params[1]);
+    delete[] params;
+    pThis->WatchClockPage();
+    pThis->Release();
+    if (self) FreeLibraryAndExitThread(self, 0);
+    return 0;
+}
+
+void FaceCredential::WatchClockPage()
+{
+    const ULONGLONG kDelayMs = 3000;
+    const LONG kSettleMs = 1000;        // input this soon after arming is Win+L or the wake itself
+    const ULONGLONG kOnceMs = 10000;    // never lift twice in a row if LogonUI rebuilds this credential
+    const ULONGLONG kGoneMs = 3000;     // unlocked this long: the watcher is done
+
+    const LONG generation = InterlockedIncrement(&g_clockGeneration);
+    LONG wakes = g_displayWakes;
+    bool armed = true;
+    ULONGLONG armedAt = GetTickCount64();
+    DWORD armedInput = GetTickCount();  // GetLastInputInfo uses the 32-bit tick count
+    ULONGLONG awaySince = 0;
+    LogMsg(L"Clock page: moving to the PIN page in 3 s unless the face matches first.");
+
+    // LogonUI may release this credential when it returns to the clock page; the watcher keeps
+    // going until the PC is unlocked or a newer credential's watcher takes over.
+    while (generation == g_clockGeneration)
+    {
+        Sleep(100);
+        ULONGLONG now = GetTickCount64();
+        if (!OnLockScreen())
+        {
+            if (!awaySince) awaySince = now;
+            if (now - awaySince >= kGoneMs) break;
+            continue;
+        }
+        awaySince = 0;
+        if (g_pinEntryFailed) break;  // face sign-in is over for this lock
+
+        LONG currentWakes = g_displayWakes;
+        if (currentWakes != wakes)
+        {
+            wakes = currentWakes;
+            armed = true;
+            armedAt = now;
+            armedInput = GetTickCount();
+            LogMsg(L"Clock page: display woke; moving to the PIN page in 3 s unless the face matches first.");
+        }
+        if (!armed || now - armedAt < kDelayMs) continue;
+        armed = false;
+
+        LONG display = g_displayState;
+        if (display == 0 || display == 2)
+        {
+            LogMsg(L"Clock page: display is off or dimmed; not waking it.");
+            continue;
+        }
+        if ((LONG)(LastInputTick() - armedInput) > kSettleMs)
+        {
+            LogMsg(L"Clock page: keyboard or mouse in use; leaving the screen to you.");
+            continue;
+        }
+        if (g_lastClockLift && now - (ULONGLONG)g_lastClockLift < kOnceMs)
+        {
+            continue;
+        }
+        if (m_bVerified) continue;  // the PIN entry lifts the clock page itself
+        g_lastClockLift = (LONGLONG)now;
+        LogMsg(L"Clock page: no face match yet; moving to the PIN page. Face check continues.");
+        SendKeyToInputDesktop(VK_UP);  // lifts the clock page without typing into the PIN box
+    }
+}
+
+void FaceCredential::DoVerification(LONG generation)
 {
     const bool credUI = (m_cpus == CPUS_CREDUI);
     if (credUI && !HazeIpc::CredentialDialogsAllowed())
@@ -1061,8 +1332,13 @@ void FaceCredential::DoVerification()
     }
     LogMsg(L"DoVerification: entering verification loop (scenario=%d).", m_cpus);
     bool credUiFieldCleared = false;
+    bool resting = false;
+    bool signinRequiredLogged = false;
 
-    while (!m_bStopThread && !m_bVerified)
+    // On the lock screen this loop runs for as long as the PC stays locked: it only rests the
+    // camera while the display is off. It ends on unlock, when a newer sign-in screen takes over,
+    // or when the saved PIN itself was refused.
+    while (KeepScanning(generation, credUI))
     {
         if (credUI && !IsCredUIDialogOpen())
         {
@@ -1081,14 +1357,31 @@ void FaceCredential::DoVerification()
             }
         }
 
+        if (!credUI && g_pinEntryFailed)
+        {
+            m_overlay.SetState(OVERLAY_FAILED, L"Saved PIN did not unlock. Use your PIN.");
+            LogMsg(L"DoVerification: the saved PIN did not unlock this PC; face sign-in stops until you sign in.");
+            break;
+        }
+        if (!credUI && g_displayState == 0)
+        {
+            if (!resting) LogMsg(L"DoVerification: display off; camera resting until the screen wakes.");
+            resting = true;
+            Sleep(250);
+            continue;
+        }
+        if (resting) LogMsg(L"DoVerification: display on; face check resumed.");
+        resting = false;
+
         if (!FaceServiceAvailable(200))
         {
             // Not signed in yet (first sign-in after a restart) or the service is stopped: PIN only.
-            if (!Standby(3000, 5000, credUI)) break;
+            if (!Standby(3000, 5000, credUI, generation)) break;
             continue;
         }
 
         EnterCriticalSection(&m_cs);
+        m_bVerified = FALSE;
         StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Scanning face");
         m_overlay.SetState(OVERLAY_SCANNING, L"Scanning face");
         m_overlay.SetPrompt(nullptr);
@@ -1096,6 +1389,12 @@ void FaceCredential::DoVerification()
 
         VerifyReply reply;
         VerifyOutcome outcome = RequestVerification(&reply);
+        if (generation != g_scanGeneration)
+        {
+            // A newer sign-in screen started its own check meanwhile; only one may type.
+            HazeIpc::SecureZero(&reply, sizeof(reply));
+            break;
+        }
         m_overlay.SetLowLight(reply.lowLight);
         m_overlay.SetPrompt(nullptr);
         DWORD pauseMs = 0;
@@ -1113,9 +1412,14 @@ void FaceCredential::DoVerification()
             pauseMs = (DWORD)(reply.retryAfterS < 300 ? reply.retryAfterS : 300) * 1000;
             break;
         case VO_SIGNIN_REQUIRED:
+            // The face service has stopped accepting faces until Windows confirms a sign-in. Keep
+            // asking, quietly, so face unlock resumes the moment it is allowed again.
             m_overlay.SetState(OVERLAY_FAILED, L"Use your PIN or password to sign in");
-            LogMsg(L"DoVerification: too many unsuccessful attempts; face sign-in paused until Windows sign-in.");
-            return;
+            if (!signinRequiredLogged)
+                LogMsg(L"DoVerification: too many unsuccessful attempts; the face service wants a Windows sign-in. Asking again every 15 s.");
+            signinRequiredLogged = true;
+            pauseMs = 15000;
+            break;
         case VO_NO_FACE:
             break;
         default:
@@ -1126,9 +1430,10 @@ void FaceCredential::DoVerification()
         if (outcome != VO_VERIFIED)
         {
             HazeIpc::SecureZero(&reply, sizeof(reply));
-            if (!Standby(pauseMs, pauseMs > 1000 ? pauseMs : 1000, credUI)) break;
+            if (!Standby(pauseMs, pauseMs > 1000 ? pauseMs : 1000, credUI, generation)) break;
             continue;
         }
+        signinRequiredLogged = false;
 
         LogMsg(L"Face verified by the face service (bound, fresh reply).");
         if (reply.sound[0]) m_overlay.SetSound(reply.sound);
@@ -1139,48 +1444,80 @@ void FaceCredential::DoVerification()
         // Windows has not unlocked yet: say what is known, never "Welcome".
         StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Face verified");
         m_overlay.SetState(OVERLAY_VERIFIED, L"Face verified");
+        // Tell LogonUI only while it still holds this credential.
+        FaceCredentialProvider* provider = (!credUI && !m_bStopThread) ? m_pProvider : nullptr;
+        if (provider) provider->AddRef();
         LeaveCriticalSection(&m_cs);
-
-        if (m_pProvider && !credUI) m_pProvider->OnFaceVerified();
-
-        if (reply.secret[0])
+        if (provider)
         {
-            // Type only into the surface this request was for: the locked session's PIN box, or
-            // (opt-in) the credential dialog that is open right now.
-            bool target = credUI ? IsCredUIDialogOpen() : IsLockScreenDesktop();
-            if (!target)
+            provider->OnFaceVerified();
+            provider->Release();
+        }
+
+        if (!reply.secret[0])
+        {
+            HazeIpc::SecureZero(&reply, sizeof(reply));
+            break;  // no saved PIN: nothing more face sign-in can do
+        }
+
+        // Type only into the surface this request was for: the locked session's PIN box, or
+        // (opt-in) the credential dialog that is open right now. From the clock page, lift it first.
+        bool target = credUI ? IsCredUIDialogOpen() : BringUpPinPage(3000);
+        if (!target)
+        {
+            HazeIpc::SecureZero(&reply, sizeof(reply));
+            if (credUI)
             {
-                LogMsg(L"Face verified, but the sign-in surface changed; nothing typed.");
+                LogMsg(L"Face verified, but the credential dialog closed; nothing typed.");
+                break;
             }
-            else
+            LogMsg(L"Face verified, but the PIN page did not appear; nothing typed. Scanning again.");
+            EnterCriticalSection(&m_cs);
+            m_bVerified = FALSE;
+            LeaveCriticalSection(&m_cs);
+            if (!Standby(500, 1000, credUI, generation)) break;
+            continue;
+        }
+
+        SimulatePinInput(reply.secret, credUI);
+        DWORD startTime = GetTickCount();
+        bool lockScreenRetrySent = false;
+        bool unlocked = false;
+        while (GetTickCount() - startTime < 8000)
+        {
+            Sleep(60);
+            if (credUI)
             {
-                SimulatePinInput(reply.secret, credUI);
-                DWORD startTime = GetTickCount();
-                bool lockScreenRetrySent = false;
-                while (!m_bStopThread && (GetTickCount() - startTime < 8000))
+                if (m_bStopThread) break;
+                if (!IsCredUIDialogOpen())
                 {
-                    Sleep(60);
-                    if (!credUI && !IsLockScreenDesktop())
-                    {
-                        LogMsg(L"Monitor: Windows switched away from the lock screen.");
-                        break;
-                    }
-                    if (credUI && !IsCredUIDialogOpen())
-                    {
-                        m_overlay.Hide(true);
-                        break;
-                    }
-                    if (!credUI && !lockScreenRetrySent && (GetTickCount() - startTime >= 1400) && IsLockScreenDesktop())
-                    {
-                        // LogonUI can consume the first input while moving focus to the PIN field.
-                        lockScreenRetrySent = true;
-                        LogMsg(L"Monitor: lock screen still active; retrying PIN entry once.");
-                        SimulatePinInput(reply.secret, false);
-                    }
+                    m_overlay.Hide(true);
+                    break;
                 }
+                continue;
+            }
+            if (!SessionLocked() && !IsLockScreenDesktop())
+            {
+                LogMsg(L"Monitor: Windows switched away from the lock screen.");
+                unlocked = true;
+                break;
+            }
+            if (!lockScreenRetrySent && (GetTickCount() - startTime >= 1400) && SessionLocked() && IsLockScreenDesktop())
+            {
+                // LogonUI can consume the first input while moving focus to the PIN field.
+                lockScreenRetrySent = true;
+                LogMsg(L"Monitor: lock screen still active; retrying PIN entry once.");
+                SimulatePinInput(reply.secret, false);
             }
         }
         HazeIpc::SecureZero(&reply, sizeof(reply));
+        if (credUI || unlocked) break;
+
+        // Still locked after two entries: the saved PIN is likely out of date. Typing it again
+        // would count against Windows' own PIN attempts, so this lock is left to you.
+        InterlockedExchange(&g_pinEntryFailed, 1);
+        m_overlay.SetState(OVERLAY_FAILED, L"Saved PIN did not unlock. Use your PIN.");
+        LogMsg(L"Monitor: still locked after entering the saved PIN twice; not typing it again on this lock.");
         break;
     }
 
@@ -1201,14 +1538,8 @@ HRESULT FaceCredential::SetSelected(BOOL* pbAutoLogon)
 HRESULT FaceCredential::SetDeselected()
 {
     LogMsg(L"FaceCredential::SetDeselected called");
-    m_bStopThread = TRUE;
+    m_bStopThread = TRUE;  // the thread closes its own handle when it ends
     m_overlay.Hide();
-    if (m_hThread)
-    {
-        WaitForSingleObject(m_hThread, 300);
-        CloseHandle(m_hThread);
-        m_hThread = nullptr;
-    }
     return S_OK;
 }
 
