@@ -40,7 +40,10 @@ def store(tmp_path):
     dpapi = FakeDpapi()
     with mock.patch.multiple(storage, PROFILE_DIR=str(tmp_path), PROFILE_FILE=str(tmp_path / "face_profile.enc"),
                              CREDS_FILE=str(tmp_path / "credentials.enc"), _protect=dpapi.protect,
-                             _unprotect=dpapi.unprotect, current_user_sid=lambda: dpapi.account):
+                             _unprotect=dpapi.unprotect, current_user_sid=lambda: dpapi.account,
+                             # The fake account SID does not exist on a real Windows machine, so the
+                             # file ACL (tested on Windows with the real account) is left out here.
+                             _restrict_acl=lambda path: None):
         yield dpapi, tmp_path
 
 
