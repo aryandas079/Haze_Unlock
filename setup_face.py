@@ -88,23 +88,52 @@ def draw_hud(frame, face, step_info, current_in_step, total_samples, total_neede
         cv2.putText(frame, "Align your face in the camera view...", (20, h - 16),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 165, 255), 1)
 
+def _warm_up(cap, frames=15):
+    """Read a few frames so auto-exposure settles; return the last good frame or None."""
+    frame = None
+    for _ in range(frames):
+        ok, f = cap.read()
+        if ok:
+            frame = f
+    return frame
+
+
+def _try_open(index, api, tuned):
+    """Open one backend. Tuned mode asks for MJPG at 640x480 with a 1-frame buffer."""
+    cap = cv2.VideoCapture(index, api)
+    if not cap.isOpened():
+        cap.release()
+        return None, None
+    if tuned:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap, _warm_up(cap)
+
+
 def open_camera(index=0):
-    """Same open logic as Desktop\\camera.py: DirectShow first, then Media Foundation, then a warm-up."""
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        cap.release()
-        cap = cv2.VideoCapture(index, cv2.CAP_MSMF)
-    if not cap.isOpened():
-        cap.release()
-        return None
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    # Let auto-exposure settle so the first frames are not black.
-    for _ in range(15):
-        cap.read()
-    return cap
+    """DirectShow first, then Media Foundation, the same order as Desktop\\camera.py.
+
+    Tries MJPG 640x480 with a 1-frame buffer, then the plain settings if those frames are
+    dark. If no attempt is bright, the first opened camera is returned so that the
+    "Camera warming up" message can show.
+    """
+    first_open = None
+    for api in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
+        for tuned in (True, False):
+            cap, frame = _try_open(index, api, tuned)
+            if cap is None:
+                break  # this backend cannot open the camera; try the next one
+            if frame is not None and float(frame.mean()) >= 8:
+                if first_open is not None:
+                    first_open.release()
+                return cap
+            if first_open is None:
+                first_open = cap
+            else:
+                cap.release()
+    return first_open
 
 
 def main():
