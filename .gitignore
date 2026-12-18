@@ -8,6 +8,9 @@ __pycache__/
 # User Data & DPAPI Biometrics (Never commit biometric data)
 data/
 *.enc
+# Physical trial recordings (tools/pad_trial.py) are private research data
+trials*.csv
+results*.json
 
 # Build artifacts
 *.obj

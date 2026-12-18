@@ -3,7 +3,6 @@ import sys
 import time
 import cv2
 import getpass
-import numpy as np
 
 # Ensure root dir is in path
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -11,17 +10,10 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from engine.face_engine import FaceEngine
-from engine.storage import save_profile
 
-STEPS = [
-    {"name": "LOOK STRAIGHT",      "target_count": 7, "instruction": "Look directly at the camera"},
-    {"name": "TURN SLIGHTLY LEFT",  "target_count": 4, "instruction": "Turn your head slightly to the LEFT"},
-    {"name": "TURN SLIGHTLY RIGHT", "target_count": 4, "instruction": "Turn your head slightly to the RIGHT"},
-    {"name": "TILT HEAD UP",        "target_count": 3, "instruction": "Tilt your head slightly UP"},
-    {"name": "TILT HEAD DOWN",      "target_count": 3, "instruction": "Tilt your head slightly DOWN"},
-    {"name": "SMILE NATURALLY",     "target_count": 3, "instruction": "Smile naturally"},
-    {"name": "NEUTRAL EXPRESSION",  "target_count": 2, "instruction": "Return to neutral face expression"}
-]
+from engine.enrollment import ENROLL_STEPS, TOTAL_SAMPLES, EnrollmentError, EnrollmentSession, save_enrollment
+
+STEPS = [{"name": step.name, "target_count": step.target, "instruction": step.instruction} for step in ENROLL_STEPS]
 
 def draw_hud(frame, face, step_info, current_samples, total_samples, liveness_ok, msg, engine=None):
     h, w = frame.shape[:2]
@@ -37,7 +29,7 @@ def draw_hud(frame, face, step_info, current_samples, total_samples, liveness_ok
     cv2.putText(frame, step_info['instruction'], (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
 
     # Progress counter
-    progress_text = f"Samples: {total_samples}/26"
+    progress_text = f"Samples: {total_samples}/{TOTAL_SAMPLES}"
     cv2.putText(frame, progress_text, (w - 180, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
     # Status / instruction at bottom
@@ -73,7 +65,19 @@ def run_enrollment(camera_index=0):
     print(f"Enrolling biometric profile for Windows User: [{username}]")
     print("Initializing camera and neural models...")
 
+    from engine.windows_auth import confirm_reenrollment
+    verified, detail = confirm_reenrollment()
+    if not verified:
+        print(f"Windows did not confirm your identity ({detail}). Face profile unchanged.")
+        return False
+
     engine = FaceEngine()
+    engine.warm_up()
+    try:
+        session = EnrollmentSession(engine)
+    except EnrollmentError as exc:
+        print(f"Error: {exc}")
+        return False
     cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
     if not cap.isOpened():
         cap = cv2.VideoCapture(camera_index, cv2.CAP_MSMF)
@@ -84,63 +88,43 @@ def run_enrollment(camera_index=0):
     # Set camera resolution
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
     cv2.namedWindow("Haze Unlock - Enrollment", cv2.WINDOW_AUTOSIZE)
-
-    step_idx = 0
-    step_samples = 0
-    collected_embeddings = []
-    last_sample_time = 0
-    msg = "Align your face inside the frame"
-    engine.reset_blink_history()
+    seq = 0
 
     try:
-        while step_idx < len(STEPS):
+        while not session.complete:
             ret, frame = cap.read()
+            captured_at = time.monotonic()
             if not ret:
                 time.sleep(0.01)
                 continue
-
-            current_step = STEPS[step_idx]
-
-            # Adaptive low-light enhancement
-            enhanced = engine.preprocess_lighting(frame)
-            face, det_msg = engine.detect_face(enhanced)
-
-            liveness_ok = False
-            if face is not None:
-                liveness_ok, score, live_msg = engine.check_liveness(frame, face)
-                now = time.time()
-                if liveness_ok:
-                    msg = f"Good! Hold still ({live_msg})"
-                    # Capture a sample every 0.35 seconds to ensure multi-angle variation
-                    if now - last_sample_time > 0.35:
-                        feature = engine.extract_features(enhanced, face)
-                        collected_embeddings.append(feature)
-                        step_samples += 1
-                        last_sample_time = now
-
-                        if step_samples >= current_step["target_count"]:
-                            step_idx += 1
-                            step_samples = 0
-                            time.sleep(0.2)
-                else:
-                    msg = live_msg
-            else:
-                msg = det_msg
-
-            draw_hud(frame, face, current_step, step_samples, len(collected_embeddings), liveness_ok, msg, engine=engine)
+            seq += 1
+            try:
+                update = session.feed(frame, seq, captured_at)
+            except EnrollmentError as exc:
+                print(f"\n{exc} Existing profile unchanged.")
+                return False
+            current_step = STEPS[min(update.step, len(STEPS) - 1)]
+            ok = update.face is not None and not update.reason
+            draw_hud(frame, update.face, current_step, session.count, update.samples, ok, update.message,
+                     engine=engine)
             cv2.imshow("Haze Unlock - Enrollment", frame)
 
             key = cv2.waitKey(1) & 0xFF
             if key == 27 or key == ord('q'):  # ESC or q
-                print("\nEnrollment cancelled by user.")
+                print("\nEnrollment cancelled by user. Existing profile unchanged.")
                 return False
 
-        # All steps completed successfully
-        print("\nAll 26 multi-angle biometric samples collected successfully!")
-        print("Encrypting with Windows DPAPI...")
-        saved_path = save_profile(username, collected_embeddings)
+        try:
+            kept, report = session.finish()
+        except EnrollmentError as exc:
+            print(f"\n{exc} Existing profile unchanged.")
+            return False
+        print(f"\n{report['captured']} samples captured, {report['kept']} consistent templates kept.")
+        print("Encrypting with Windows DPAPI (current user only)...")
+        saved_path = save_enrollment(username, kept, report)
         print(f"Profile securely saved to: {saved_path}")
 
         # Final success screen

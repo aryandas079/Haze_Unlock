@@ -20,6 +20,7 @@ public:
     void Show(const WCHAR* username = L"Aryan", int scenario = 1);
     void SetState(OVERLAY_STATE state, const WCHAR* customText = nullptr);
     void SetLowLight(bool bLowLight);
+    void SetPrompt(const WCHAR* prompt);  // status or challenge text under the scanning animation
     void SetSound(const WCHAR* soundChoice);
     void Hide(bool bForce = false);
 
@@ -37,6 +38,7 @@ private:
     int m_scenario;
     WCHAR m_username[128];
     WCHAR m_statusText[256];
+    WCHAR m_promptText[160];
     CRITICAL_SECTION m_cs;
 
     DWORD m_startTime;

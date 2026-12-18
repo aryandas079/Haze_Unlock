@@ -1,4 +1,5 @@
 #include "FaceCredentialProvider.h"
+#include "SecureIpc.h"
 #include <shlwapi.h>
 
 #pragma comment(lib, "shlwapi.lib")
@@ -103,7 +104,12 @@ ULONG FaceCredentialProvider::Release()
 HRESULT FaceCredentialProvider::SetUsageScenario(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, DWORD dwFlags)
 {
     LogProvider(L"SetUsageScenario: scenario=%d, flags=0x%08X", cpus, dwFlags);
-    if (cpus == CPUS_LOGON || cpus == CPUS_UNLOCK_WORKSTATION || cpus == CPUS_CREDUI || (int)cpus == 3 || (int)cpus == 4)
+    // Lock screen and sign-in screen only. Credential dialogs (CPUS_CREDUI: UAC, network and app
+    // prompts) are unrelated to unlocking this PC and stay off unless an administrator opts in
+    // (HKLM\SOFTWARE\HazeUnlock AllowCredentialDialogs=1). CPUS_CHANGE_PASSWORD is never served.
+    bool allowed = cpus == CPUS_LOGON || cpus == CPUS_UNLOCK_WORKSTATION ||
+                   (cpus == CPUS_CREDUI && HazeIpc::CredentialDialogsAllowed());
+    if (allowed)
     {
         m_cpus = cpus;
         if (m_pCredential)

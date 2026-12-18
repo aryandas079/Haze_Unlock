@@ -312,7 +312,8 @@ FaceOverlay::FaceOverlay() :
     EnsureGdiplus();
     InitializeCriticalSection(&m_cs);
     StringCchCopyW(m_username, ARRAYSIZE(m_username), L"Aryan");
-    StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Looking for you...");
+    StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Scanning face");
+    m_promptText[0] = L'\0';
 }
 
 FaceOverlay::~FaceOverlay()
@@ -375,7 +376,8 @@ void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
         }
         else
         {
-            StringCchPrintfW(m_statusText, ARRAYSIZE(m_statusText), L"Welcome, %s", formattedUser);
+            // Windows has not confirmed the sign-in at this point, so never say "Welcome".
+            StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), L"Face verified");
         }
         LogOverlay(L"State changed to OVERLAY_VERIFIED (%s)", m_statusText);
     }
@@ -385,6 +387,16 @@ void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
         StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), customText ? customText : L"Couldn't recognize face. Use PIN.");
         LogOverlay(L"State changed to OVERLAY_FAILED (%s)", m_statusText);
     }
+    LeaveCriticalSection(&m_cs);
+}
+
+void FaceOverlay::SetPrompt(const WCHAR* prompt)
+{
+    EnterCriticalSection(&m_cs);
+    if (prompt && prompt[0])
+        StringCchCopyW(m_promptText, ARRAYSIZE(m_promptText), prompt);
+    else
+        m_promptText[0] = L'\0';
     LeaveCriticalSection(&m_cs);
 }
 
@@ -981,12 +993,31 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         sf.SetAlignment(Gdiplus::StringAlignmentCenter);
         sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
+        // Status or challenge prompt from the face service ("Checking liveness", "Turn your head
+        // slightly left"), shown under the eye; the low-light line moves below it.
+        float promptShift = 0.0f;
+        if (m_promptText[0])
+        {
+            Gdiplus::Font fontPrompt(&ff, bIsCredUI ? 11.0f : 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+            float promptY = bIsCredUI ? 92.0f : 62.0f;
+            if (!bLightTheme || !bIsCredUI)
+            {
+                Gdiplus::RectF ts(0.0f, promptY + 1.5f, (float)width, 24.0f);
+                g.DrawString(m_promptText, -1, &fontPrompt, ts, &sf, &shadowBrush);
+            }
+            Gdiplus::SolidBrush promptBrush(bIsCredUI && bLightTheme ? Gdiplus::Color(255, 60, 60, 60)
+                                                                     : Gdiplus::Color(255, 255, 255, 255));
+            Gdiplus::RectF tr(0.0f, promptY, (float)width, 24.0f);
+            g.DrawString(m_promptText, -1, &fontPrompt, tr, &sf, &promptBrush);
+            promptShift = 24.0f;
+        }
+
         if (bIsCredUI)
         {
             if (m_bLowLight)
             {
                 Gdiplus::Font fontLowLight(&ff, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
-                float subY = 92.0f;
+                float subY = 92.0f + promptShift;
                 float textH = 24.0f;
 
                 if (!bLightTheme)
@@ -1008,7 +1039,7 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
             if (m_bLowLight)
             {
                 Gdiplus::Font fontLowLight(&ff, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
-                float subY = 62.0f;
+                float subY = 62.0f + promptShift;
                 float textH = 24.0f;
 
                 if (!bLightTheme)
