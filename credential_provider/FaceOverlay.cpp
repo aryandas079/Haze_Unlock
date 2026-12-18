@@ -303,6 +303,10 @@ FaceOverlay::FaceOverlay() :
     m_failedTime(0),
     m_bPlayedWinkSound(false),
     m_bLowLight(false),
+    m_bHoldMessage(false),
+    m_bFillLight(false),
+    m_fillLightTick(0),
+    m_lightAlpha(0.0f),
     m_scenario(1),
     m_spinProgress(0.0f),
     m_winkProgress(0.0f),
@@ -356,15 +360,21 @@ void FaceOverlay::Show(const WCHAR* username, int scenario)
     LeaveCriticalSection(&m_cs);
 }
 
-void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
+void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText, bool hold)
 {
     EnterCriticalSection(&m_cs);
     m_state = state;
-    // A failed state fades the overlay out; any later state must bring it back, or the animation
-    // stays invisible for the rest of the time the PIN page is open.
-    if (state != OVERLAY_VERIFIED) m_fadeAlpha = 1.0f;
-    if (state == OVERLAY_VERIFIED)
+    m_bHoldMessage = (state == OVERLAY_FAILED) && hold;
+    if (state == OVERLAY_SCANNING)
     {
+        // Back to the eye after a result faded out: the animation fades it in again (it used to
+        // stay invisible for the rest of the lock after the first unsuccessful attempt).
+        m_verifiedTime = 0;
+        m_failedTime = 0;
+    }
+    else if (state == OVERLAY_VERIFIED)
+    {
+        m_fadeAlpha = 1.0f;  // a result shows at once, even right after an earlier one faded out
         m_verifiedTime = GetTickCount();
         m_bPlayedWinkSound = false;
         WCHAR formattedUser[128] = {0};
@@ -386,9 +396,23 @@ void FaceOverlay::SetState(OVERLAY_STATE state, const WCHAR* customText)
     }
     else if (state == OVERLAY_FAILED)
     {
+        m_fadeAlpha = 1.0f;
         m_failedTime = GetTickCount();
         StringCchCopyW(m_statusText, ARRAYSIZE(m_statusText), customText ? customText : L"Couldn't recognize face. Use PIN.");
         LogOverlay(L"State changed to OVERLAY_FAILED (%s)", m_statusText);
+    }
+    LeaveCriticalSection(&m_cs);
+}
+
+void FaceOverlay::ResumeScanning()
+{
+    EnterCriticalSection(&m_cs);
+    if (m_state == OVERLAY_FAILED)
+    {
+        m_state = OVERLAY_SCANNING;
+        m_bHoldMessage = false;
+        m_failedTime = 0;
+        LogOverlay(L"Scanning again; the eye returns.");
     }
     LeaveCriticalSection(&m_cs);
 }
@@ -411,6 +435,18 @@ void FaceOverlay::SetLowLight(bool bLowLight)
         m_bLowLight = bLowLight;
         LogOverlay(L"SetLowLight changed to: %d", bLowLight);
     }
+    LeaveCriticalSection(&m_cs);
+}
+
+void FaceOverlay::SetFillLight(bool bOn)
+{
+    EnterCriticalSection(&m_cs);
+    if (m_bFillLight != bOn)
+    {
+        m_bFillLight = bOn;
+        LogOverlay(L"SetFillLight changed to: %d", bOn);
+    }
+    if (bOn) m_fillLightTick = GetTickCount();
     LeaveCriticalSection(&m_cs);
 }
 
@@ -453,6 +489,72 @@ void FaceOverlay::Hide(bool bForce)
         CloseHandle(m_hThread);
         m_hThread = NULL;
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Auto-brighten fill light
+// ---------------------------------------------------------------------------------------------
+// In a dark room the display is the only light on your face, and the lock screen is mostly dark.
+// While the face service asks for it, a steady warm-white glow fades in along the left, right and
+// bottom edges of the screen. The top stays clear for the eye, the centre for the PIN box. It
+// never flashes: it fades in and out over 0.6 s and is click-through.
+
+static const DWORD kFillLightTimeoutMs = 20000;  // no word from the service for this long: fade out
+static const float kFillLightFadeMs = 600.0f;
+
+// Builds the glow once and hands it to a layered window, which keeps its own copy.
+static bool PaintFillLight(HWND hwnd, int x, int y, int w, int h)
+{
+    HDC hdcScreen = GetDC(NULL);
+    if (!hdcScreen) return false;
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    BITMAPINFO bmi = {0};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;  // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* pBits = NULL;
+    HBITMAP hBitmap = hdcMem ? CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, &pBits, NULL, 0) : NULL;
+    bool ok = false;
+    if (hBitmap && pBits)
+    {
+        // Strength 0..1 -> premultiplied warm white, softened toward the inside edge.
+        DWORD lut[1025];
+        for (int i = 0; i <= 1024; i++)
+        {
+            float f = (float)i / 1024.0f;
+            DWORD a = (DWORD)(std::pow(f, 1.6f) * 255.0f + 0.5f);
+            lut[i] = (a << 24) | (((255 * a) / 255) << 16) | (((246 * a) / 255) << 8) | ((228 * a) / 255);
+        }
+        const float side = w * 0.20f;    // left and right bands
+        const float bottom = h * 0.20f;  // bottom band
+        DWORD* px = static_cast<DWORD*>(pBits);
+        for (int row = 0; row < h; row++)
+        {
+            float fb = 1.0f - (float)(h - 1 - row) / bottom;
+            for (int col = 0; col < w; col++)
+            {
+                float fl = 1.0f - (float)col / side;
+                float fr = 1.0f - (float)(w - 1 - col) / side;
+                float f = fl > fr ? fl : fr;
+                if (fb > f) f = fb;
+                px[(size_t)row * w + col] = f <= 0.0f ? 0 : lut[(int)((f >= 1.0f ? 1.0f : f) * 1024.0f)];
+            }
+        }
+        HBITMAP hOld = (HBITMAP)SelectObject(hdcMem, hBitmap);
+        POINT ptSrc = {0, 0};
+        POINT ptDst = {x, y};
+        SIZE sz = {w, h};
+        BLENDFUNCTION blend = { AC_SRC_OVER, 0, 0, AC_SRC_ALPHA };  // starts invisible
+        ok = UpdateLayeredWindow(hwnd, hdcScreen, &ptDst, &sz, hdcMem, &ptSrc, 0, &blend, ULW_ALPHA) != FALSE;
+        SelectObject(hdcMem, hOld);
+    }
+    if (hBitmap) DeleteObject(hBitmap);
+    if (hdcMem) DeleteDC(hdcMem);
+    ReleaseDC(NULL, hdcScreen);
+    return ok;
 }
 
 DWORD WINAPI FaceOverlay::AnimationThread(LPVOID lpParam)
@@ -561,8 +663,18 @@ void FaceOverlay::RunAnimation()
     int monW = mi.rcMonitor.right - mi.rcMonitor.left;
     int monH = mi.rcMonitor.bottom - mi.rcMonitor.top;
 
-    int winW = 440;
-    int winH = 130;  // eye + status line + "Low lighting detected" line (ends at ~110 px)
+    // Text is drawn in points, so it grows with the display's scaling (125% here makes 11.5 pt
+    // about 19 px tall). Size the lock-screen window for that, with room for the eye, a prompt
+    // and the low-light line, so no line is cut off at the bottom.
+    float uiScale = 1.0f;
+    {
+        HDC hdcDpi = GetDC(NULL);
+        int dpiY = hdcDpi ? GetDeviceCaps(hdcDpi, LOGPIXELSY) : 96;
+        if (hdcDpi) ReleaseDC(NULL, hdcDpi);
+        if (dpiY > 96) uiScale = dpiY / 96.0f;
+    }
+    int winW = (int)(440 * uiScale);
+    int winH = (int)(62 + 3 * 28 * uiScale + 12);
     int posX = mi.rcMonitor.left + (monW - winW) / 2;
     // Exactly at the top, just below the webcam as requested
     int posY = mi.rcMonitor.top + 24;
@@ -661,6 +773,31 @@ void FaceOverlay::RunAnimation()
         m_bRunning = FALSE;
         return;
     }
+    // The Auto-brighten fill light uses a second, full-screen layered window in the same band,
+    // made only when it is first needed.
+    HWND hwndLight = NULL;
+    bool lightFailed = false;
+    BYTE lightShown = 0;
+    auto createLayered = [&](int x, int y, int w, int h) -> HWND
+    {
+        HWND created = NULL;
+        if (pCreateWindowInBand && bIsLockScreen)
+        {
+            DWORD lightBands[] = { 16, 15, 14, 7, 6, 0 };
+            for (DWORD band : lightBands)
+            {
+                created = pCreateWindowInBand(dwExStyle, className, L"Haze Unlock Light", dwStyle,
+                                              x, y, w, h, NULL, NULL, hInst, NULL, band);
+                if (created) break;
+            }
+        }
+        if (!created)
+        {
+            created = CreateWindowExW(dwExStyle, className, L"Haze Unlock Light", dwStyle, x, y, w, h,
+                                      NULL, NULL, hInst, NULL);
+        }
+        return created;
+    };
     LogOverlay(L"Overlay window created successfully! HWND=%p at (%d,%d %dx%d)", m_hwnd, posX, posY, winW, winH);
 
     HDC hdcScreen = GetDC(NULL);
@@ -773,6 +910,43 @@ void FaceOverlay::RunAnimation()
         }
         else
         {
+            // Auto-brighten fill light, kept just below the eye.
+            EnterCriticalSection(&m_cs);
+            float lightTarget = (m_bFillLight && GetTickCount() - m_fillLightTick < kFillLightTimeoutMs) ? 1.0f : 0.0f;
+            LeaveCriticalSection(&m_cs);
+            float step = 16.0f / kFillLightFadeMs;
+            if (m_lightAlpha < lightTarget) m_lightAlpha = (m_lightAlpha + step < lightTarget) ? m_lightAlpha + step : lightTarget;
+            else if (m_lightAlpha > lightTarget) m_lightAlpha = (m_lightAlpha - step > lightTarget) ? m_lightAlpha - step : lightTarget;
+            BYTE wantAlpha = (BYTE)(m_lightAlpha * 255.0f + 0.5f);
+
+            if (wantAlpha && !hwndLight && !lightFailed)
+            {
+                int lx = mi.rcMonitor.left, ly = mi.rcMonitor.top;
+                hwndLight = createLayered(lx, ly, monW, monH);
+                if (hwndLight && PaintFillLight(hwndLight, lx, ly, monW, monH))
+                {
+                    LogOverlay(L"Fill light window ready (%dx%d).", monW, monH);
+                }
+                else
+                {
+                    LogOverlay(L"Fill light unavailable (err=%lu); panel brightness only.", GetLastError());
+                    if (hwndLight) DestroyWindow(hwndLight);
+                    hwndLight = NULL;
+                    lightFailed = true;
+                }
+            }
+            if (hwndLight && wantAlpha != lightShown)
+            {
+                BLENDFUNCTION lightBlend = { AC_SRC_OVER, 0, wantAlpha, AC_SRC_ALPHA };
+                UpdateLayeredWindow(hwndLight, NULL, NULL, NULL, NULL, NULL, 0, &lightBlend, ULW_ALPHA);
+                if (!wantAlpha) ShowWindow(hwndLight, SW_HIDE);
+                else if (!lightShown) ShowWindow(hwndLight, SW_SHOWNOACTIVATE);
+                lightShown = wantAlpha;
+            }
+            if (hwndLight && lightShown)
+            {
+                SetWindowPos(hwndLight, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+            }
             SetWindowPos(m_hwnd, HWND_TOPMOST, posX, posY, winW, winH, SWP_NOACTIVATE | SWP_NOREDRAW);
         }
 
@@ -830,12 +1004,20 @@ void FaceOverlay::RunAnimation()
                 }
             }
         }
+        else if (curState == OVERLAY_SCANNING && m_fadeAlpha < 1.0f)
+        {
+            // Fade the eye back in over 0.3 s.
+            m_fadeAlpha += 16.0f / 300.0f;
+            if (m_fadeAlpha > 1.0f) m_fadeAlpha = 1.0f;
+        }
+        else if (curState == OVERLAY_FAILED && m_bHoldMessage)
+        {
+            m_fadeAlpha = 1.0f;  // a message that must stay readable (face unlock paused, use your PIN)
+        }
         else if (curState == OVERLAY_FAILED && m_failedTime > 0)
         {
             DWORD elapsed = now - m_failedTime;
-            // On the lock screen the message stays up (face unlock may be paused for minutes);
-            // elsewhere it fades after 2 s.
-            if (elapsed > 2000 && !bIsLockScreen)
+            if (elapsed > 2000)
             {
                 float ft = (float)(elapsed - 2000) / 400.0f;
                 if (ft >= 1.0f)
@@ -873,6 +1055,12 @@ void FaceOverlay::RunAnimation()
     }
 
     LogOverlay(L"RunAnimation loop exited. Cleaning up.");
+    if (hwndLight)
+    {
+        ShowWindow(hwndLight, SW_HIDE);
+        DestroyWindow(hwndLight);
+        hwndLight = NULL;
+    }
     SelectObject(hdcMem, hOldBitmap);
     DeleteObject(hBitmap);
     DeleteDC(hdcMem);
@@ -883,6 +1071,203 @@ void FaceOverlay::RunAnimation()
         DestroyWindow(m_hwnd);
         m_hwnd = NULL;
     }
+}
+
+// Height of one text row for this font on this display, never less than the layout's own row:
+// with display scaling above 100% a fixed row is too short and the line gets cut.
+static float LineHeight(Gdiplus::Graphics& g, const Gdiplus::Font& font, float minimum)
+{
+    float h = font.GetHeight(&g) + 4.0f;
+    return h > minimum ? h : minimum;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lock-screen text
+// ---------------------------------------------------------------------------------------------
+// Windows 11's own type (Segoe UI Variable), drawn as smooth outlines with a soft dark halo so
+// white text reads on any wallpaper. Layered windows can't use ClearType, and outlines give
+// cleaner grayscale edges than hinted text at these sizes. GDI shortens long family names to
+// 31 characters, hence "Semib".
+
+static const WCHAR* const kHeadlineFonts[] = { L"Segoe UI Variable Display Semib", L"Segoe UI Semibold", L"Segoe UI" };
+static const WCHAR* const kBodyFonts[] = { L"Segoe UI Variable Text Semibold", L"Segoe UI Semibold", L"Segoe UI" };
+static const WCHAR* const kIconFonts[] = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" };
+
+static const WCHAR* PickFont(const WCHAR* const* names, int count)
+{
+    for (int i = 0; i < count; i++)
+    {
+        Gdiplus::FontFamily family(names[i]);
+        if (family.GetLastStatus() == Gdiplus::Ok && family.IsStyleAvailable(Gdiplus::FontStyleRegular))
+            return names[i];
+    }
+    return nullptr;
+}
+
+static const WCHAR* HeadlineFont()
+{
+    static const WCHAR* name = PickFont(kHeadlineFonts, ARRAYSIZE(kHeadlineFonts));
+    return name ? name : L"Segoe UI";
+}
+
+static const WCHAR* BodyFont()
+{
+    static const WCHAR* name = PickFont(kBodyFonts, ARRAYSIZE(kBodyFonts));
+    return name ? name : L"Segoe UI";
+}
+
+static const WCHAR* IconFont()
+{
+    static const WCHAR* name = PickFont(kIconFonts, ARRAYSIZE(kIconFonts));
+    return name;  // none: the badge goes without its icon
+}
+
+static void AddRoundRect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r)
+{
+    float d = r * 2.0f;
+    path.AddArc(x, y, d, d, 180.0f, 90.0f);
+    path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+    path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+    path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+    path.CloseFigure();
+}
+
+// A soft dark halo (a few widening translucent outlines) and a slight drop shadow.
+static void SoftShadow(Gdiplus::Graphics& g, const Gdiplus::GraphicsPath& path, float scale)
+{
+    const struct { float width; BYTE alpha; } rings[] = { { 8.0f, 10 }, { 5.0f, 18 }, { 2.6f, 30 } };
+    for (const auto& ring : rings)
+    {
+        Gdiplus::Pen pen(Gdiplus::Color(ring.alpha, 0, 0, 0), ring.width * scale);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawPath(&pen, &path);
+    }
+    Gdiplus::GraphicsPath* drop = path.Clone();
+    if (drop)
+    {
+        Gdiplus::Matrix down;
+        down.Translate(0.0f, 1.3f * scale);
+        drop->Transform(&down);
+        Gdiplus::SolidBrush dropBrush(Gdiplus::Color(80, 0, 0, 0));
+        g.FillPath(&dropBrush, drop);
+        delete drop;
+    }
+}
+
+// One line of text in the given font, centred on cx, its line box starting at top. A line wider
+// than maxWidth is drawn smaller rather than cut. Returns the line's height.
+static float DrawLockLine(Gdiplus::Graphics& g, const WCHAR* text, const WCHAR* family, float pt,
+                          float cx, float top, float maxWidth, Gdiplus::Color fill)
+{
+    if (!text || !text[0]) return 0.0f;
+    Gdiplus::FontFamily ff(family);
+    if (ff.GetLastStatus() != Gdiplus::Ok) return 0.0f;
+    const INT style = Gdiplus::FontStyleRegular;
+    const float dpi = g.GetDpiY();
+    float px = pt * dpi / 72.0f;
+    Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
+    Gdiplus::GraphicsPath path;
+    path.AddString(text, -1, &ff, style, px, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+    Gdiplus::RectF bounds;
+    path.GetBounds(&bounds);
+    if (bounds.Width > maxWidth && maxWidth > 0.0f)
+    {
+        px *= maxWidth / bounds.Width;
+        path.Reset();
+        path.AddString(text, -1, &ff, style, px, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+        path.GetBounds(&bounds);
+    }
+    const float em = (float)ff.GetEmHeight(style);
+    const float ascent = px * ff.GetCellAscent(style) / em;
+    const float descent = px * ff.GetCellDescent(style) / em;
+    const float lineH = px * ff.GetLineSpacing(style) / em;
+    Gdiplus::Matrix place;
+    place.Translate(cx - (bounds.X + bounds.Width / 2.0f), top + (lineH - ascent - descent) / 2.0f);
+    path.Transform(&place);
+
+    Gdiplus::PixelOffsetMode oldOffset = g.GetPixelOffsetMode();
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    SoftShadow(g, path, dpi / 96.0f);
+    Gdiplus::SolidBrush brush(fill);
+    g.FillPath(&brush, &path);
+    g.SetPixelOffsetMode(oldOffset);
+    return lineH;
+}
+
+// "Low lighting detected" as an amber pill with a sun icon: easy to spot, clearly a hint.
+static float DrawLowLightBadge(Gdiplus::Graphics& g, const WCHAR* text, float cx, float top)
+{
+    Gdiplus::FontFamily ff(BodyFont());
+    if (ff.GetLastStatus() != Gdiplus::Ok) return 0.0f;
+    const INT style = Gdiplus::FontStyleRegular;
+    const float dpi = g.GetDpiY();
+    const float scale = dpi / 96.0f;
+    const float px = 10.5f * dpi / 72.0f;
+    const float em = (float)ff.GetEmHeight(style);
+    const float textH = px * (ff.GetCellAscent(style) + ff.GetCellDescent(style)) / em;
+
+    Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
+    Gdiplus::GraphicsPath label;
+    label.AddString(text, -1, &ff, style, px, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+    Gdiplus::RectF lb;
+    label.GetBounds(&lb);
+
+    Gdiplus::GraphicsPath icon;
+    Gdiplus::RectF ib(0.0f, 0.0f, 0.0f, 0.0f);
+    const WCHAR* iconFont = IconFont();
+    if (iconFont)
+    {
+        Gdiplus::FontFamily icons(iconFont);
+        const WCHAR sun[] = { 0xE706, 0 };  // Brightness
+        icon.AddString(sun, 1, &icons, style, px * 1.15f, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+        icon.GetBounds(&ib);
+    }
+
+    const float padX = 11.0f * scale, padY = 5.0f * scale, gap = 6.0f * scale;
+    const float h = textH + 2.0f * padY;
+    const float w = padX + (ib.Width > 0.0f ? ib.Width + gap : 0.0f) + lb.Width + padX;
+    const float left = cx - w / 2.0f;
+
+    Gdiplus::PixelOffsetMode oldOffset = g.GetPixelOffsetMode();
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+    Gdiplus::GraphicsPath pill;
+    AddRoundRect(pill, left, top, w, h, h / 2.0f);
+    Gdiplus::GraphicsPath* drop = pill.Clone();
+    if (drop)
+    {
+        Gdiplus::Matrix down;
+        down.Translate(0.0f, 2.0f * scale);
+        drop->Transform(&down);
+        Gdiplus::Pen blur(Gdiplus::Color(22, 0, 0, 0), 4.0f * scale);
+        blur.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawPath(&blur, drop);
+        Gdiplus::SolidBrush dropBrush(Gdiplus::Color(60, 0, 0, 0));
+        g.FillPath(&dropBrush, drop);
+        delete drop;
+    }
+    Gdiplus::SolidBrush amber(Gdiplus::Color(245, 255, 196, 58));
+    g.FillPath(&amber, &pill);
+
+    Gdiplus::SolidBrush ink(Gdiplus::Color(255, 40, 30, 6));
+    float x = left + padX;
+    if (ib.Width > 0.0f)
+    {
+        Gdiplus::Matrix placeIcon;
+        placeIcon.Translate(x - ib.X, top + h / 2.0f - (ib.Y + ib.Height / 2.0f));
+        icon.Transform(&placeIcon);
+        g.FillPath(&ink, &icon);
+        x += ib.Width + gap;
+    }
+    Gdiplus::Matrix placeLabel;
+    placeLabel.Translate(x - lb.X, top + padY);
+    label.Transform(&placeLabel);
+    g.FillPath(&ink, &label);
+
+    g.SetPixelOffsetMode(oldOffset);
+    return h;
 }
 
 void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
@@ -1000,21 +1385,38 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
 
         // Status or challenge prompt from the face service ("Checking liveness", "Turn your head
         // slightly left"), shown under the eye; the low-light line moves below it.
+        if (!bIsCredUI)
+        {
+            // Lock screen: a clear white headline under the eye and, in low light, an amber badge.
+            float top = 62.0f;
+            if (m_promptText[0])
+            {
+                top += DrawLockLine(g, m_promptText, HeadlineFont(), 14.0f, cx, top, (float)width - 24.0f,
+                                    Gdiplus::Color(255, 255, 255, 255));
+            }
+            if (m_bLowLight)
+            {
+                DrawLowLightBadge(g, L"Low lighting detected", cx, top + 6.0f);
+            }
+            return;
+        }
+
         float promptShift = 0.0f;
         if (m_promptText[0])
         {
             Gdiplus::Font fontPrompt(&ff, bIsCredUI ? 11.0f : 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
             float promptY = bIsCredUI ? 92.0f : 62.0f;
+            float promptH = LineHeight(g, fontPrompt, 24.0f);
             if (!bLightTheme || !bIsCredUI)
             {
-                Gdiplus::RectF ts(0.0f, promptY + 1.5f, (float)width, 24.0f);
+                Gdiplus::RectF ts(0.0f, promptY + 1.5f, (float)width, promptH);
                 g.DrawString(m_promptText, -1, &fontPrompt, ts, &sf, &shadowBrush);
             }
             Gdiplus::SolidBrush promptBrush(bIsCredUI && bLightTheme ? Gdiplus::Color(255, 60, 60, 60)
                                                                      : Gdiplus::Color(255, 255, 255, 255));
-            Gdiplus::RectF tr(0.0f, promptY, (float)width, 24.0f);
+            Gdiplus::RectF tr(0.0f, promptY, (float)width, promptH);
             g.DrawString(m_promptText, -1, &fontPrompt, tr, &sf, &promptBrush);
-            promptShift = 24.0f;
+            promptShift = promptH;
         }
 
         if (bIsCredUI)
@@ -1023,7 +1425,7 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
             {
                 Gdiplus::Font fontLowLight(&ff, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
                 float subY = 92.0f + promptShift;
-                float textH = 24.0f;
+                float textH = LineHeight(g, fontLowLight, 24.0f);
 
                 if (!bLightTheme)
                 {
@@ -1045,7 +1447,7 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
             {
                 Gdiplus::Font fontLowLight(&ff, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
                 float subY = 62.0f + promptShift;
-                float textH = 24.0f;
+                float textH = LineHeight(g, fontLowLight, 24.0f);
 
                 if (!bLightTheme)
                 {
@@ -1125,14 +1527,20 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         }
 
         // Status text below the face
+        if (!bIsCredUI)
+        {
+            DrawLockLine(g, m_statusText, HeadlineFont(), 16.0f, cx, 64.0f, (float)width - 24.0f,
+                         Gdiplus::Color(255, 255, 255, 255));
+            return;
+        }
         Gdiplus::FontFamily fontFamily(L"Segoe UI");
         Gdiplus::Font font(&fontFamily, bIsCredUI ? 13.0f : 15.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
         Gdiplus::StringFormat format;
         format.SetAlignment(Gdiplus::StringAlignmentCenter);
         format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-        float textY = bIsCredUI ? 86.0f : 66.0f;
-        float textH = 30.0f;
+        float textH = LineHeight(g, font, 30.0f);
+        float textY = (bIsCredUI ? 86.0f : 66.0f) + 15.0f - textH / 2.0f;  // same centre, taller row
 
         if (!bLightTheme)
         {
@@ -1158,14 +1566,20 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         g.FillEllipse(&dimBrush, cx + 13.0f - 3.5f, cy - 7.0f - 3.5f, 7.0f, 7.0f);
 
         // Status text
+        if (!bIsCredUI)
+        {
+            DrawLockLine(g, m_statusText, BodyFont(), 12.5f, cx, 62.0f, (float)width - 24.0f,
+                         Gdiplus::Color(255, 244, 244, 244));
+            return;
+        }
         Gdiplus::FontFamily fontFamily(L"Segoe UI");
         Gdiplus::Font font(&fontFamily, bIsCredUI ? 11.5f : 11.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
         Gdiplus::StringFormat format;
         format.SetAlignment(Gdiplus::StringAlignmentCenter);
         format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-        float textY = bIsCredUI ? 86.0f : 78.0f;
-        float textH = 30.0f;
+        float textH = LineHeight(g, font, 30.0f);
+        float textY = (bIsCredUI ? 86.0f : 78.0f) + 15.0f - textH / 2.0f;  // same centre, taller row
 
         if (!bLightTheme)
         {
