@@ -16,7 +16,7 @@ See the directory tree in the [README](README.md#directory-structure) and [docs/
 
 ## Development setup
 
-Requirements: Windows 10/11 64-bit for the full stack; Python 3.12; Git with LFS. The Python engine and its tests also run on Linux/macOS.
+Requirements: Windows 10/11 64-bit for the full stack; Python 3.12; Git with LFS and the .NET 10 SDK. The Python engine and its tests also run on Linux/macOS.
 
 ```powershell
 git clone https://github.com/aryandas079/Haze_Unlock.git
@@ -25,6 +25,8 @@ git lfs pull
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt pytest
 .\.venv\Scripts\python.exe -m pytest tests
+dotnet build Desktop/HazeUnlock.csproj -c Release
+dotnet run --project tests/SetupTests.csproj
 ```
 
 - **Credential provider:** build with `credential_provider\build.bat` (MSVC x64). Test a new DLL in a **disposable virtual machine**, never first on a machine you depend on.

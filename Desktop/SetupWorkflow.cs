@@ -152,10 +152,10 @@ public sealed partial class MainWindow
     {
         if (!await Confirm(reset ? "Set up from the beginning?" : "Uninstall Haze Unlock?",
             reset ? "Permanently erase Haze face data, saved credentials and settings, and remove Windows integration?"
-                  : "Remove Haze sign-in, startup, every Windows registry entry and file Haze added, and the Python components it installed, and erase your face data, saved PIN and settings?",
-            reset ? "Erase and start over" : "Uninstall everything",
+                  : "Remove Haze sign-in, startup tasks, this project’s Python environment, log, active face profile, saved credential and settings?",
+            reset ? "Erase and start over" : "Uninstall",
             reset ? "Haze first installs any missing components, then removes the old setup and takes you through face setup. Your Windows PIN and photos stay unchanged. You choose when to start the camera."
-                  : "Your Windows PIN and photos stay unchanged. This cannot be undone. To use Haze again, choose Set up from the beginning: it installs everything again first.")) return;
+                  : "This cannot be undone. Your Windows PIN, desktop app, project files outside the Python environment and separate backups remain.")) return;
         StopCamera();
         for (int i = 0; i < 30; i++)
         {
@@ -190,7 +190,7 @@ public sealed partial class MainWindow
                 string kept = await Task.Run(() => RemoveInstalled());
                 guided = false;
                 Notify(kept.Length == 0
-                    ? "Haze was uninstalled: Windows integration, startup, its Python components, saved face, PIN and settings are gone."
+                    ? "Haze sign-in and active setup data were removed. The app and separate backups remain."
                     : "Haze was uninstalled, but it had to keep " + kept + ".", kept.Length > 0);
             }
         });

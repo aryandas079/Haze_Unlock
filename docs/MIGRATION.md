@@ -1,47 +1,38 @@
-# Upgrading to 2.0, and recovery
+# Upgrade and recovery
 
-Read this before installing 2.0 on a machine that runs Haze Unlock 1.x. Test on a **disposable Windows virtual machine first**, and keep a working PIN or password for every account you care about.
+Keep a working Windows sign-in method. Test provider changes on a disposable Windows system first.
 
-## Before you start
+## Build the provider
 
-1. Make sure you can sign in to Windows without Haze Unlock (PIN or password).
-2. Close the desktop app and stop the face service (Settings, Services, or `uninstall.bat` step 1).
-3. Optional: copy the `data\` folder somewhere safe. It holds your encrypted profile and saved PIN.
+Use a Visual Studio x64 developer shell with C++ build tools and the Windows SDK. Start in the repository root.
 
-## Step 1: rebuild the sign-in provider
+~~~powershell
+Push-Location credential_provider
+.\build.bat
+Pop-Location
+~~~
 
-The bundled DLL is a local build. To use the provider source from this checkout, run these commands in an x64 Native Tools Command Prompt for Visual Studio.
+Check the build result before installing. Editing C++ alone leaves the staged DLL unchanged.
 
-```cmd
-cd credential_provider
-build.bat
-```
+## Upgrade an existing setup
 
-The build now compiles `SecureIpc.cpp` and links `bcrypt.lib`. If you have local edits to `FaceCredential.cpp` (for example your own JSON parsing changes), note that 2.0 replaces `ExtractJsonString` with the strict reader in `SecureIpc.cpp`. Merge by keeping the 2.0 version.
+1. Preserve independent development work. Uninstall clears active enrollment and can delete the entire project Python environment.
+2. Open the app as the account that will use Haze. Both `first_time_setup.bat` and `install.bat` open Face setup. Both require user interaction.
+3. Prepare components and complete enrollment. To replace an older installation, choose **Set up from the beginning** and review the erase prompt.
+4. Choose **Install**. Haze stages the DLL under `%ProgramFiles%\Haze Unlock Sign-in\<hash>\credential_provider` and registers that copy. The integration helper also checks legacy tasks and 32-bit registration.
+5. Lock an existing session to test. After a restart, sign in manually before testing Haze.
 
-## Step 2: install
-
-Recommended: open the desktop app, **Settings, Advanced, Installation, Install**. It stages the DLL under `%ProgramFiles%\Haze Unlock Sign-in\<hash>\`, registers it and starts the face service as you.
-
-Or run `install.bat` as administrator. 2.0's installer:
-
-- copies the DLL and its assets to `%ProgramFiles%\Haze Unlock Sign-in\<SHA-256 of the DLL>\` and registers that copy under `HKLM\SOFTWARE\Classes` only;
-- deletes the 1.x `HazeUnlockDaemon` SYSTEM task and the WOW6432Node registration;
-- starts the face service as you. After a restart it starts again when you sign in.
-
-**The first sign-in after a restart uses your PIN or password.** The face service runs in your session, so it is not there before you sign in. This is intentional: 1.x ran it as SYSTEM from a user-writable folder, which let any user become SYSTEM.
-
-## Step 3: your face profile
+## Existing face profiles
 
 2.0 reads a 1.x profile through a restricted loader and rewrites it in the new encrypted format, bound to your account. That works, but **set up your face again**: 1.x accepted samples without liveness checks, and 2.0's enrolment checks pose, liveness and consistency. Until you do, the desktop app shows "Set up again" under Settings, Security and liveness.
 
 Replacing a profile asks Windows to confirm you first (Windows Security prompt). If Windows Hello is not set up, that prompt is unavailable and re-enrolment is refused; set up a Windows Hello PIN first.
 
-## Step 4: your saved PIN
+## Existing credentials
 
 A 1.x `credentials.enc` used machine-wide DPAPI. 2.0 reads it once and rewrites it for your account only. If reading fails, save the PIN again from the desktop app (**Setup, Save PIN**) or `save_pin.py`.
 
-## Step 5: turn off the old protocol
+## Retire the older protocol
 
 Once the rebuilt DLL is installed and face unlock works, stop accepting the 1.x `VERIFY` command. Create or edit `data\hazepad_config.json`:
 
@@ -75,5 +66,5 @@ To turn it off, delete the registry value or set either one back.
 | "Windows sign-in required" | Too many unsuccessful attempts. Sign in once with your PIN or password; face unlock turns back on by itself. |
 | "Paused for N s" | Wait, or sign in with your PIN. |
 | Face unlock says no every time | Set up your face again in good, even light. Check the camera shows as "Hardware camera". If a challenge appears and is hard for you, edit `challenge.allowed` (see [HAZEPAD.md](HAZEPAD.md)) or use your PIN. |
-| The lock screen misbehaves after installing the provider | Sign in with your PIN or password, or another admin account, and run `uninstall.bat` or Settings, Advanced, Credential provider, Deregister. From Safe Mode, delete `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{C85B5F30-5B1D-4A4A-8A87-3E3F45E412A8}`. |
-| You want everything gone | `uninstall.bat` removes the provider, the Program Files copy, the startup entries, the credential-dialog setting, and (if you say yes) the encrypted profile, saved PIN and `hazepad_config.json`. |
+| The lock screen misbehaves after installing the provider | Sign in with your PIN or password, or another admin account, and choose **Settings → Advanced → Credential provider → Deregister**. If the desktop cannot open, use your Windows recovery options or contact your administrator. |
+| You want everything gone | Follow the [removal checklist](../README.md#removal). Check backups and desktop copies separately. |

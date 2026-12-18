@@ -1,5 +1,12 @@
 # Haze Unlock 2.0 architecture
 
+## Desktop lifecycle
+
+The source launchers build the WinUI project and select a page. The app keeps one visible window. `SetupWorkflow` coordinates confirmation, `SetupComponents` prepares the environment and `Integration` stages or removes the provider through an elevated helper.
+
+`AutoStart` manages two per-user logon tasks named **Haze Unlock Face Service** and **Haze Unlock App**. A fallback Run value named `HazeUnlockService` starts only the service. The project directory must stay available. See [removal](../README.md#removal) for cleanup boundaries.
+
+
 Haze Unlock is a convenience sign-in for Windows. A face service, running as the signed-in user, decides whether the person in front of an ordinary RGB webcam is the enrolled user and is live. If so, the lock-screen credential provider types the user's saved PIN, and **Windows decides** whether the sign-in succeeds. The face decision never replaces Windows authentication, and every path that lacks evidence ends in "no".
 
 ## Components

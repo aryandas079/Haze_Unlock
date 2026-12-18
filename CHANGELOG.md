@@ -6,6 +6,11 @@ All notable changes to Haze Unlock are documented here.
 
 Security and anti-spoofing upgrade. See [docs/AUDIT.md](docs/AUDIT.md) for what changed and why, and [docs/MIGRATION.md](docs/MIGRATION.md) before upgrading.
 
+### Desktop workflow
+- Routed the batch launchers and console registration options through the desktop app. Setup and removal require a choice in the app.
+- Removed broad Python process termination from the launchers.
+- Clarified the scope of active data removal and separate backups.
+
 ### Setup and dependencies
 - Updated minimum versions of OpenCV, NumPy, pywin32, pywebview and ONNX Runtime.
 - Fixed component preparation so a matching four-part OpenCV version skips installation.

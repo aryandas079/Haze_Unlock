@@ -42,7 +42,7 @@ Haze Unlock is a **convenience** sign-in. It is not Windows Hello, it is not cer
 | Stealing templates or the PIN from disk | Current-user DPAPI with entropy, SID check, DACL, no pickle | Code running as the user can call DPAPI too. |
 | Tampered models | SHA-256 and size check against the manifest before load; any mismatch stops the engine | An attacker who can rewrite the manifest and models together (write access to the install folder) can change the engine. Protect the folder. |
 | Tampered config | Overrides outside each setting's safe range are ignored | Within the range, a user-writable config can still move thresholds a little. |
-| Privilege escalation through the provider | The provider never starts processes; install.bat no longer creates a SYSTEM task; the DLL is staged in Program Files under a hash-named folder | |
+| Privilege escalation through the provider | The provider never starts processes; startup uses the signed-in account; the DLL is staged in Program Files under a hash-named folder | |
 
 ## Residual risks, stated plainly
 
