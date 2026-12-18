@@ -152,10 +152,10 @@ public sealed partial class MainWindow
     {
         if (!await Confirm(reset ? "Set up from the beginning?" : "Uninstall Haze Unlock?",
             reset ? "Permanently erase Haze face data, saved credentials and settings, and remove Windows integration?"
-                  : "Remove Haze sign-in, startup and every Windows registry entry and installed file Haze added, and erase your face data, saved PIN and settings?",
+                  : "Remove Haze sign-in, startup, every Windows registry entry and file Haze added, and the Python components it installed, and erase your face data, saved PIN and settings?",
             reset ? "Erase and start over" : "Uninstall everything",
             reset ? "Haze first installs any missing components, then removes the old setup and takes you through face setup. Your Windows PIN and photos stay unchanged. You choose when to start the camera."
-                  : "Your Windows PIN and photos stay unchanged. This cannot be undone. Install again later from Setup.")) return;
+                  : "Your Windows PIN and photos stay unchanged. This cannot be undone. To use Haze again, choose Set up from the beginning: it installs everything again first.")) return;
         StopCamera();
         for (int i = 0; i < 30; i++)
         {
@@ -168,7 +168,12 @@ public sealed partial class MainWindow
         {
             if (reset)
             {
-                await ResetEnrollment(PrepareComponents, async () =>
+                await ResetEnrollment(async () =>
+                {
+                    if (!File.Exists(Python))
+                        notice.Message = "Installing Python and Haze’s components. The first time takes a few minutes…";
+                    await PrepareComponents();
+                }, async () =>
                 {
                     notice.Message = "Removing the previous Haze setup…";
                     await Integration.RemoveForSetup();
@@ -181,8 +186,12 @@ public sealed partial class MainWindow
                 ClearSetup(everything: true);
                 if (HasFace || HasPin)
                     throw new IOException("Windows integration was removed, but Haze could not erase its data. Check the data folder permissions.");
+                notice.Message = "Removing the Python components Haze installed…";
+                string kept = await Task.Run(() => RemoveInstalled());
                 guided = false;
-                Notify("Haze was uninstalled: Windows integration, startup, saved face, PIN and settings are gone.");
+                Notify(kept.Length == 0
+                    ? "Haze was uninstalled: Windows integration, startup, its Python components, saved face, PIN and settings are gone."
+                    : "Haze was uninstalled, but it had to keep " + kept + ".", kept.Length > 0);
             }
         });
         // Only rebuild the page after the operation has released its lock and re-enabled the UI.
@@ -200,7 +209,7 @@ public sealed partial class MainWindow
                 new ProgressBar { Maximum = 3, Value = 1, Margin = new Thickness(0,0,0,12) },
                 WithInfo("Follow the seven camera prompts.", "Sit facing the camera in even light. Next, save your PIN and install Windows sign-in.")),
             PrimaryButtonText = "Start camera", CloseButtonText = "Later",
-            DefaultButton = ContentDialogButton.Close
+            DefaultButton = ContentDialogButton.Primary
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary && startEnrollment != null)
         {
