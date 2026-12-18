@@ -321,7 +321,7 @@ public sealed partial class MainWindow
             Header = Label("Advanced", 14, true),
             Content = Stack(
                 SettingsRow("Credential provider", Muted("Register adds Haze to Windows sign-in. Deregister removes it and keeps your saved setup."), Actions(Registration(false), Registration(true))),
-                SettingsRow("Installation", Muted("Install sets up Windows integration and startup. Uninstall removes all of it, plus your saved face, PIN and settings."), Actions(Installer(false), Installer(true)))),
+                SettingsRow("Installation", Muted("Install sets up Windows integration and startup. Uninstall removes all of it, the Python components Haze installed, the log, and your saved face, PIN and settings."), Actions(Installer(false), Installer(true)))),
             IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 0, 0, 0)), Margin = new Thickness(0, 4, 0, 0)

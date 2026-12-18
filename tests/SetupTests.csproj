@@ -6,6 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Desktop/Project.cs;../Desktop/Integration.cs;../Desktop/CameraFrames.cs;../Desktop/SetupComponents.cs" />
+    <Compile Include="../Desktop/Project.cs;../Desktop/Integration.cs;../Desktop/AutoStart.cs;../Desktop/CameraFrames.cs;../Desktop/SetupComponents.cs" />
   </ItemGroup>
 </Project>

@@ -68,10 +68,52 @@ try
     Integration.SetProvider(hive, null);
     Check(hive.OpenSubKey(Integration.Provider) == null && hive.OpenSubKey(Integration.Clsid) == null,
         "deregister without DLL, repeat");
-    Integration.Startup(hive, true);
-    Integration.Startup(hive, false);
-    Integration.Startup(hive, false);
-    Check(hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")!.ValueCount == 0, "remove startup");
+
+    // Uninstall removes every staged provider copy and the folder, and nothing else found there.
+    var staged = Path.Combine(temp.FullName, "Haze Unlock Sign-in");
+    string Copy(char digit, bool extra = false)
+    {
+        var folder = Path.Combine(staged, new string(digit, 64));
+        Directory.CreateDirectory(Path.Combine(folder, "credential_provider"));
+        Directory.CreateDirectory(Path.Combine(folder, "assets"));
+        File.WriteAllText(Path.Combine(folder, Integration.Library), "dummy");
+        File.WriteAllText(Path.Combine(folder, "assets", "hello_verified.wav"), "dummy");
+        if (extra) File.WriteAllText(Path.Combine(folder, "notes.txt"), "not Haze's");
+        return folder;
+    }
+    Copy('A'); Copy('B');
+    Check(Integration.RemoveStaged(staged, false) && !Directory.Exists(staged), "uninstall removes every staged copy");
+    Copy('C');
+    var other = Copy('D', extra: true);
+    Directory.CreateDirectory(Path.Combine(staged, "Other"));
+    Check(Integration.RemoveStaged(staged, false) && !Directory.Exists(Path.Combine(staged, new string('C', 64)))
+        && File.Exists(Path.Combine(other, "notes.txt")) && !File.Exists(Path.Combine(other, Integration.Library))
+        && Directory.Exists(Path.Combine(staged, "Other")), "uninstall keeps files that are not Haze's");
+    var busy = Path.Combine(Copy('E'), Integration.Library);
+    using (new FileStream(busy, FileMode.Open, FileAccess.Read, FileShare.Read))
+        Check(!Integration.RemoveStaged(staged, false) && File.Exists(busy), "a copy in use is reported");
+    Check(Integration.RemoveStaged(staged, false) && !File.Exists(busy), "and removed on retry");
+
+    // Uninstall removes the Python environment and the log, unless a Python still runs from it.
+    var venv = Project.FileAt(".venv");
+    Directory.CreateDirectory(Path.Combine(venv, "Scripts"));
+    File.Copy(python, Path.Combine(venv, @"Scripts\python.exe"));
+    File.Copy(Path.Combine(source, @".venv\pyvenv.cfg"), Path.Combine(venv, "pyvenv.cfg"));
+    Directory.CreateDirectory(Project.FileAt(".venv-removing-old"));
+    var log = Path.Combine(temp.FullName, "HazeUnlock.log");
+    File.WriteAllText(log, "log");
+    using (var running = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+        Path.Combine(venv, @"Scripts\python.exe"), "-I -c \"import time; time.sleep(20)\"") { CreateNoWindow = true })!)
+    {
+        await Task.Delay(1500);
+        string kept = SetupComponents.RemoveInstalled(log);
+        Check(kept.Contains("Python environment") && File.Exists(Path.Combine(venv, @"Scripts\python.exe")) && !File.Exists(log),
+            "an environment in use is kept whole");
+        running.Kill(true);
+        running.WaitForExit();
+    }
+    Check(SetupComponents.RemoveInstalled(log) == "" && !Directory.Exists(venv)
+        && !Directory.EnumerateDirectories(temp.FullName, ".venv*").Any(), "uninstall removes the environment");
     Project.Save(60, "default", "none");
     Project.SaveCamera(3);
     Check(Project.CameraIndex == 3 && Project.Settings()["timeout_seconds"]!.GetValue<int>() == 60, "camera preference");
@@ -90,6 +132,10 @@ try
     await SetupComponents.ResetEnrollment(Pass, Pass);
     Check(!Project.HasFace && !Project.HasPin && Project.CameraIndex == 0, "reset twice returns to step one");
     Check(Directory.GetFiles(Project.FileAt("data")).Single() == Project.FileAt(@"data\unrelated.txt"), "scoped reset");
+    foreach (var file in new[] { "face_profile.enc", "hazepad_config.json", "brightness_restore.json" })
+        File.WriteAllText(Project.FileAt(@"data\" + file), "dummy");
+    Project.ClearSetup(everything: true);
+    Check(Directory.GetFiles(Project.FileAt("data")).Single() == Project.FileAt(@"data\unrelated.txt"), "uninstall erases settings too");
 }
 finally
 {
