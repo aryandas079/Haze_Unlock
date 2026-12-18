@@ -1082,6 +1082,195 @@ static float LineHeight(Gdiplus::Graphics& g, const Gdiplus::Font& font, float m
     return h > minimum ? h : minimum;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Lock-screen text
+// ---------------------------------------------------------------------------------------------
+// Windows 11's own type (Segoe UI Variable), drawn as smooth outlines with a soft dark halo so
+// white text reads on any wallpaper. Layered windows can't use ClearType, and outlines give
+// cleaner grayscale edges than hinted text at these sizes. GDI shortens long family names to
+// 31 characters, hence "Semib".
+
+static const WCHAR* const kHeadlineFonts[] = { L"Segoe UI Variable Display Semib", L"Segoe UI Semibold", L"Segoe UI" };
+static const WCHAR* const kBodyFonts[] = { L"Segoe UI Variable Text Semibold", L"Segoe UI Semibold", L"Segoe UI" };
+static const WCHAR* const kIconFonts[] = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" };
+
+static const WCHAR* PickFont(const WCHAR* const* names, int count)
+{
+    for (int i = 0; i < count; i++)
+    {
+        Gdiplus::FontFamily family(names[i]);
+        if (family.GetLastStatus() == Gdiplus::Ok && family.IsStyleAvailable(Gdiplus::FontStyleRegular))
+            return names[i];
+    }
+    return nullptr;
+}
+
+static const WCHAR* HeadlineFont()
+{
+    static const WCHAR* name = PickFont(kHeadlineFonts, ARRAYSIZE(kHeadlineFonts));
+    return name ? name : L"Segoe UI";
+}
+
+static const WCHAR* BodyFont()
+{
+    static const WCHAR* name = PickFont(kBodyFonts, ARRAYSIZE(kBodyFonts));
+    return name ? name : L"Segoe UI";
+}
+
+static const WCHAR* IconFont()
+{
+    static const WCHAR* name = PickFont(kIconFonts, ARRAYSIZE(kIconFonts));
+    return name;  // none: the badge goes without its icon
+}
+
+static void AddRoundRect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r)
+{
+    float d = r * 2.0f;
+    path.AddArc(x, y, d, d, 180.0f, 90.0f);
+    path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+    path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+    path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+    path.CloseFigure();
+}
+
+// A soft dark halo (a few widening translucent outlines) and a slight drop shadow.
+static void SoftShadow(Gdiplus::Graphics& g, const Gdiplus::GraphicsPath& path, float scale)
+{
+    const struct { float width; BYTE alpha; } rings[] = { { 8.0f, 10 }, { 5.0f, 18 }, { 2.6f, 30 } };
+    for (const auto& ring : rings)
+    {
+        Gdiplus::Pen pen(Gdiplus::Color(ring.alpha, 0, 0, 0), ring.width * scale);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawPath(&pen, &path);
+    }
+    Gdiplus::GraphicsPath* drop = path.Clone();
+    if (drop)
+    {
+        Gdiplus::Matrix down;
+        down.Translate(0.0f, 1.3f * scale);
+        drop->Transform(&down);
+        Gdiplus::SolidBrush dropBrush(Gdiplus::Color(80, 0, 0, 0));
+        g.FillPath(&dropBrush, drop);
+        delete drop;
+    }
+}
+
+// One line of text in the given font, centred on cx, its line box starting at top. A line wider
+// than maxWidth is drawn smaller rather than cut. Returns the line's height.
+static float DrawLockLine(Gdiplus::Graphics& g, const WCHAR* text, const WCHAR* family, float pt,
+                          float cx, float top, float maxWidth, Gdiplus::Color fill)
+{
+    if (!text || !text[0]) return 0.0f;
+    Gdiplus::FontFamily ff(family);
+    if (ff.GetLastStatus() != Gdiplus::Ok) return 0.0f;
+    const INT style = Gdiplus::FontStyleRegular;
+    const float dpi = g.GetDpiY();
+    float px = pt * dpi / 72.0f;
+    Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
+    Gdiplus::GraphicsPath path;
+    path.AddString(text, -1, &ff, style, px, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+    Gdiplus::RectF bounds;
+    path.GetBounds(&bounds);
+    if (bounds.Width > maxWidth && maxWidth > 0.0f)
+    {
+        px *= maxWidth / bounds.Width;
+        path.Reset();
+        path.AddString(text, -1, &ff, style, px, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+        path.GetBounds(&bounds);
+    }
+    const float em = (float)ff.GetEmHeight(style);
+    const float ascent = px * ff.GetCellAscent(style) / em;
+    const float descent = px * ff.GetCellDescent(style) / em;
+    const float lineH = px * ff.GetLineSpacing(style) / em;
+    Gdiplus::Matrix place;
+    place.Translate(cx - (bounds.X + bounds.Width / 2.0f), top + (lineH - ascent - descent) / 2.0f);
+    path.Transform(&place);
+
+    Gdiplus::PixelOffsetMode oldOffset = g.GetPixelOffsetMode();
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    SoftShadow(g, path, dpi / 96.0f);
+    Gdiplus::SolidBrush brush(fill);
+    g.FillPath(&brush, &path);
+    g.SetPixelOffsetMode(oldOffset);
+    return lineH;
+}
+
+// "Low lighting detected" as an amber pill with a sun icon: easy to spot, clearly a hint.
+static float DrawLowLightBadge(Gdiplus::Graphics& g, const WCHAR* text, float cx, float top)
+{
+    Gdiplus::FontFamily ff(BodyFont());
+    if (ff.GetLastStatus() != Gdiplus::Ok) return 0.0f;
+    const INT style = Gdiplus::FontStyleRegular;
+    const float dpi = g.GetDpiY();
+    const float scale = dpi / 96.0f;
+    const float px = 10.5f * dpi / 72.0f;
+    const float em = (float)ff.GetEmHeight(style);
+    const float textH = px * (ff.GetCellAscent(style) + ff.GetCellDescent(style)) / em;
+
+    Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
+    Gdiplus::GraphicsPath label;
+    label.AddString(text, -1, &ff, style, px, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+    Gdiplus::RectF lb;
+    label.GetBounds(&lb);
+
+    Gdiplus::GraphicsPath icon;
+    Gdiplus::RectF ib(0.0f, 0.0f, 0.0f, 0.0f);
+    const WCHAR* iconFont = IconFont();
+    if (iconFont)
+    {
+        Gdiplus::FontFamily icons(iconFont);
+        const WCHAR sun[] = { 0xE706, 0 };  // Brightness
+        icon.AddString(sun, 1, &icons, style, px * 1.15f, Gdiplus::PointF(0.0f, 0.0f), &fmt);
+        icon.GetBounds(&ib);
+    }
+
+    const float padX = 11.0f * scale, padY = 5.0f * scale, gap = 6.0f * scale;
+    const float h = textH + 2.0f * padY;
+    const float w = padX + (ib.Width > 0.0f ? ib.Width + gap : 0.0f) + lb.Width + padX;
+    const float left = cx - w / 2.0f;
+
+    Gdiplus::PixelOffsetMode oldOffset = g.GetPixelOffsetMode();
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+    Gdiplus::GraphicsPath pill;
+    AddRoundRect(pill, left, top, w, h, h / 2.0f);
+    Gdiplus::GraphicsPath* drop = pill.Clone();
+    if (drop)
+    {
+        Gdiplus::Matrix down;
+        down.Translate(0.0f, 2.0f * scale);
+        drop->Transform(&down);
+        Gdiplus::Pen blur(Gdiplus::Color(22, 0, 0, 0), 4.0f * scale);
+        blur.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawPath(&blur, drop);
+        Gdiplus::SolidBrush dropBrush(Gdiplus::Color(60, 0, 0, 0));
+        g.FillPath(&dropBrush, drop);
+        delete drop;
+    }
+    Gdiplus::SolidBrush amber(Gdiplus::Color(245, 255, 196, 58));
+    g.FillPath(&amber, &pill);
+
+    Gdiplus::SolidBrush ink(Gdiplus::Color(255, 40, 30, 6));
+    float x = left + padX;
+    if (ib.Width > 0.0f)
+    {
+        Gdiplus::Matrix placeIcon;
+        placeIcon.Translate(x - ib.X, top + h / 2.0f - (ib.Y + ib.Height / 2.0f));
+        icon.Transform(&placeIcon);
+        g.FillPath(&ink, &icon);
+        x += ib.Width + gap;
+    }
+    Gdiplus::Matrix placeLabel;
+    placeLabel.Translate(x - lb.X, top + padY);
+    label.Transform(&placeLabel);
+    g.FillPath(&ink, &label);
+
+    g.SetPixelOffsetMode(oldOffset);
+    return h;
+}
+
 void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
 {
     HWND hwndSecDlg = NULL;
@@ -1197,6 +1386,22 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
 
         // Status or challenge prompt from the face service ("Checking liveness", "Turn your head
         // slightly left"), shown under the eye; the low-light line moves below it.
+        if (!bIsCredUI)
+        {
+            // Lock screen: a clear white headline under the eye and, in low light, an amber badge.
+            float top = 62.0f;
+            if (m_promptText[0])
+            {
+                top += DrawLockLine(g, m_promptText, HeadlineFont(), 14.0f, cx, top, (float)width - 24.0f,
+                                    Gdiplus::Color(255, 255, 255, 255));
+            }
+            if (m_bLowLight)
+            {
+                DrawLowLightBadge(g, L"Low lighting detected", cx, top + 6.0f);
+            }
+            return;
+        }
+
         float promptShift = 0.0f;
         if (m_promptText[0])
         {
@@ -1323,6 +1528,12 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         }
 
         // Status text below the face
+        if (!bIsCredUI)
+        {
+            DrawLockLine(g, m_statusText, HeadlineFont(), 16.0f, cx, 64.0f, (float)width - 24.0f,
+                         Gdiplus::Color(255, 255, 255, 255));
+            return;
+        }
         Gdiplus::FontFamily fontFamily(L"Segoe UI");
         Gdiplus::Font font(&fontFamily, bIsCredUI ? 13.0f : 15.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
         Gdiplus::StringFormat format;
@@ -1356,6 +1567,12 @@ void FaceOverlay::RenderFrame(Gdiplus::Graphics& g, int width, int height)
         g.FillEllipse(&dimBrush, cx + 13.0f - 3.5f, cy - 7.0f - 3.5f, 7.0f, 7.0f);
 
         // Status text
+        if (!bIsCredUI)
+        {
+            DrawLockLine(g, m_statusText, BodyFont(), 12.5f, cx, 62.0f, (float)width - 24.0f,
+                         Gdiplus::Color(255, 244, 244, 244));
+            return;
+        }
         Gdiplus::FontFamily fontFamily(L"Segoe UI");
         Gdiplus::Font font(&fontFamily, bIsCredUI ? 11.5f : 11.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
         Gdiplus::StringFormat format;
