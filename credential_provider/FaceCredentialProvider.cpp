@@ -46,6 +46,7 @@ FaceCredentialProvider::~FaceCredentialProvider()
     CleanUpUsers();
     if (m_pCredential)
     {
+        m_pCredential->DetachProvider();  // its face check may still be running on the lock screen
         m_pCredential->Release();
         m_pCredential = nullptr;
     }
