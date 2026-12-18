@@ -88,6 +88,54 @@ def draw_hud(frame, face, step_info, current_in_step, total_samples, total_neede
         cv2.putText(frame, "Align your face in the camera view...", (20, h - 16),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 165, 255), 1)
 
+def _warm_up(cap, frames=15):
+    """Read a few frames so auto-exposure settles; return the last good frame or None."""
+    frame = None
+    for _ in range(frames):
+        ok, f = cap.read()
+        if ok:
+            frame = f
+    return frame
+
+
+def _try_open(index, api, tuned):
+    """Open one backend. Tuned mode asks for MJPG at 640x480 with a 1-frame buffer."""
+    cap = cv2.VideoCapture(index, api)
+    if not cap.isOpened():
+        cap.release()
+        return None, None
+    if tuned:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap, _warm_up(cap)
+
+
+def open_camera(index=0):
+    """DirectShow first, then Media Foundation, the same order as Desktop\\camera.py.
+
+    Tries MJPG 640x480 with a 1-frame buffer, then the plain settings if those frames are
+    dark. If no attempt is bright, the first opened camera is returned so that the
+    "Camera warming up" message can show.
+    """
+    first_open = None
+    for api in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
+        for tuned in (True, False):
+            cap, frame = _try_open(index, api, tuned)
+            if cap is None:
+                break  # this backend cannot open the camera; try the next one
+            if frame is not None and float(frame.mean()) >= 8:
+                if first_open is not None:
+                    first_open.release()
+                return cap
+            if first_open is None:
+                first_open = cap
+            else:
+                cap.release()
+    return first_open
+
+
 def main():
     print_header()
     username = getpass.getuser()
@@ -107,21 +155,10 @@ def main():
         engine = FaceEngine()
 
         print("[*] Opening camera...")
-        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(0, cv2.CAP_MSMF)
-        if not cap.isOpened():
+        cap = open_camera(0)
+        if cap is None:
             print("[!] ERROR: Could not access webcam. Make sure no other app is using it.")
             return 1
-
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-
-        # Discard initial dark sensor frames
-        for _ in range(3):
-            cap.read()
 
         window_title = "Haze Unlock - Face Setup"
         cv2.namedWindow(window_title, cv2.WINDOW_AUTOSIZE)
@@ -140,6 +177,16 @@ def main():
                 ret, frame = cap.read()
                 if not ret:
                     time.sleep(0.01)
+                    continue
+
+                # A dark frame means the camera is still warming up; say so instead of "Align your face".
+                if float(frame.mean()) < 8:
+                    cv2.putText(frame, "Camera warming up...", (20, 40),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                    cv2.imshow(window_title, frame)
+                    if cv2.waitKey(1) & 0xFF in (27, ord('q')):
+                        print("\n[!] Setup cancelled by user.")
+                        return 1
                     continue
 
                 current_step = STEPS[step_idx]

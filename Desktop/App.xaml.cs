@@ -12,6 +12,11 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (Environment.GetCommandLineArgs() is [_, "--integration", var action])
+        {
+            Environment.Exit(Integration.Elevated(action));
+            return;
+        }
         SetCurrentProcessExplicitAppUserModelID("AryanDas.HazeUnlock.Desktop");
         window = new MainWindow();
         window.Activate();
