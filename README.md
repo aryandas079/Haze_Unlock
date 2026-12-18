@@ -39,6 +39,12 @@ It integrates with Windows sign-in through a native 64-bit C++ Credential Provid
   </tr>
 </table>
 
+### Unlocking, step by step
+
+<p align="center"><img src="docs/unlock-animation.gif" alt="Animated illustration of the unlock sequence: Scanning face, Checking liveness, Face verified, then the PIN is entered" width="560"></p>
+
+<sub>An illustration built from the real overlay artwork in `assets/`, not a screen recording. The provider shows "Scanning face", then "Checking liveness", then "Face verified", and only then types your saved PIN. If the evidence is missing or unclear, it stops and Windows sign-in stays available.</sub>
+
 The lock-screen overlay is drawn by the native provider (an animated eye plus status such as "Scanning face" and "Face verified"). Windows may show it on the PIN page instead of the clock page.
 
 ---
