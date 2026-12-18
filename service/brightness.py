@@ -13,6 +13,8 @@ import time
 
 # Put the panel back only while it is still near full brightness: a change you made wins.
 STILL_BOOSTED = 90
+# How long one boost keeps the panel lit; the face check extends it while the room stays dark.
+HOLD_SECONDS = 15.0
 # A PC with no WMI-controllable panel (a desktop monitor) is asked again only this often.
 RETRY_UNSUPPORTED_S = 300.0
 
@@ -28,7 +30,7 @@ class BrightnessController:
         self._requested = False  # a boost is queued or holding; further calls only extend it
         threading.Thread(target=self._worker, daemon=True).start()
 
-    def boost(self, hold_s=15.0):
+    def boost(self, hold_s=HOLD_SECONDS):
         """Keep the panel at full brightness for at least hold_s more seconds. Never blocks."""
         with self._lock:
             self._hold_until = max(self._hold_until, time.monotonic() + hold_s)
