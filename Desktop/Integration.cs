@@ -12,14 +12,11 @@ internal static class Integration
 {
     internal const string Provider = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\" + ProviderId;
     internal const string Clsid = @"SOFTWARE\Classes\CLSID\" + ProviderId;
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string ServiceValue = "HazeUnlockService";
     internal const string Library = @"credential_provider\FaceCredentialProvider.dll";
     static readonly string[] Assets = ["hello_normal.bmp", "hello_scan.bmp", "hello_wink.bmp",
         "hello_normal.png", "hello_scan.png", "hello_wink.png", "hello_normal_hud.png", "hello_scan_hud.png",
         "hello_wink_hud.png", "hello_verified.wav"];
     static string Destination => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Haze Unlock Sign-in");
-    static string StartupCommand => $"\"{FileAt(@".venv\Scripts\pythonw.exe")}\" \"{FileAt(@"service\face_service.py")}\"";
 
     internal static bool Registered(RegistryKey hive)
     {
@@ -56,14 +53,8 @@ internal static class Integration
         if (!Registered(hive) || !Equals(check?.GetValue(""), dll)) throw new IOException();
     }
 
-    internal static void Startup(RegistryKey hive, bool enable)
-    {
-        using var key = hive.CreateSubKey(RunKey);
-        if (enable) key.SetValue(ServiceValue, StartupCommand);
-        else key.DeleteValue(ServiceValue, false);
-        if (!Equals(key.GetValue(ServiceValue), enable ? StartupCommand : null))
-            throw new IOException("Could not update Haze startup for this account.");
-    }
+    // Starting Haze at sign-in belongs to this account, so the unelevated app sets it (see AutoStart).
+    internal static void Startup(bool enable) => AutoStart.Set(enable);
 
     static string StageProvider()
     {
@@ -135,11 +126,8 @@ internal static class Integration
     {
         if (await Task.Run(NeedsMachineCleanup) || await Status(250) != "Offline")
             await Apply("uninstall");
-        else
-        {
-            using var startup = Registry.CurrentUser.OpenSubKey(RunKey);
-            if (startup?.GetValue(ServiceValue) != null) Startup(Registry.CurrentUser, false);
-        }
+        else if (AutoStart.Enabled())
+            Startup(false);
         for (int attempt = 0; attempt < 12; ++attempt)
         {
             if (!GuardRunning() && await Status(300) == "Offline") return;
@@ -233,7 +221,7 @@ internal static class Integration
         info.ArgumentList.Add(action);
         using var child = await Task.Run(() => Process.Start(info)) ?? throw new IOException("Could not launch setup.");
         await child.WaitForExitAsync();
-        if (child.ExitCode == 6) Startup(Registry.CurrentUser, false);
+        if (child.ExitCode == 6) Startup(false);
         if (child.ExitCode != 0) throw new IOException(child.ExitCode switch {
             2 => "Administrator access is required to change Windows sign-in.",
             3 => "Could not copy the Haze provider. Check the provider DLL and permissions.",
@@ -246,7 +234,7 @@ internal static class Integration
         if (Project.Registered() != enable) throw new IOException("Windows did not confirm the registration change.");
         if (action is "install" or "uninstall")
         {
-            Startup(Registry.CurrentUser, enable);
+            Startup(enable);
             if (action == "uninstall") await SendCommand("STOP", 350);
         }
     }
