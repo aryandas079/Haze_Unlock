@@ -15,8 +15,20 @@ internal static class Project
 
     private static string FindRoot()
     {
-        if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "Backend")))
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Haze Unlock");
+        var packagedBackend = Path.Combine(AppContext.BaseDirectory, "Backend");
+        if (Directory.Exists(packagedBackend))
+        {
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Haze Unlock", "Backend");
+            foreach (var source in Directory.EnumerateFiles(packagedBackend, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(packagedBackend, source);
+                var target = Path.Combine(root, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (!File.Exists(target) || !File.ReadAllBytes(source).AsSpan().SequenceEqual(File.ReadAllBytes(target)))
+                    File.Copy(source, target, true);
+            }
+            return root;
+        }
         var location = Path.Combine(AppContext.BaseDirectory, "project-location.txt");
         if (File.Exists(location))
             return Path.GetFullPath(File.ReadAllText(location).Trim());
