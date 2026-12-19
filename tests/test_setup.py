@@ -9,6 +9,9 @@ import threading
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import unittest
+if sys.platform != "win32":
+    raise unittest.SkipTest("Windows-only: uses DPAPI and named pipes")
 import numpy as np
 import win32file
 import win32pipe
@@ -27,6 +30,10 @@ class SetupTests(TestCase):
                                     PROFILE_FILE=str(self.root / "face_profile.enc"))
         state.start()
         self.addCleanup(state.stop)
+
+    def test_opencv_build_number(self):
+        with mock.patch.object(prepare.metadata, "version", return_value="5.1.0.94"):
+            self.assertEqual(prepare.check(), "opencv-python needs version 5.1.0.95 or later.")
 
     def test_ready_components_skip_pip(self):
         with mock.patch.object(prepare, "repair", side_effect=AssertionError("unexpected pip call")):
@@ -58,24 +65,33 @@ class SetupTests(TestCase):
         self.assertEqual(list(self.root.glob("*.pending")), [])
 
     def test_enrollment(self):
-        from engine.face_engine import FaceEngine
-        engine = mock.Mock()
-        engine.detect_face.return_value = ([1, 2, 3, 4], "")
-        engine.check_liveness.return_value = False, 0, "too small"
-        engine.extract_features.return_value = np.ones((1, 128), dtype=np.float32)
-        with mock.patch("engine.face_engine.FaceEngine", return_value=engine):
+        from engine.enrollment import ENROLL_STEPS, EnrollmentError, EnrollmentUpdate
+        engine = mock.Mock(landmarker_available=True)
+        session = mock.Mock(samples=[], count=0)
+        updates = [EnrollmentUpdate("Turn slightly left", 1, 7, 26)] * 3 + \
+                  [EnrollmentUpdate("Face captured. Saving…", 7, 26, 26, done=True)]
+        session.feed.side_effect = updates
+        session.finish.return_value = (["template"] * 20, {"captured": 26, "kept": 20})
+        with mock.patch("engine.face_engine.FaceEngine", return_value=engine), \
+                mock.patch("engine.enrollment.EnrollmentSession", return_value=session), \
+                mock.patch("engine.enrollment.save_enrollment") as save:
             capture = camera.Analysis("enroll")
-            capture.analyze(None)
-            self.assertEqual(len(capture.samples), 0)
-            engine.check_liveness.return_value = True, 1, "ok"
-            for i in range(26):
-                self.assertFalse(storage.profile_exists())
-                capture.next_sample = 0
-                capture.analyze(None)
-            self.assertEqual(capture.index, 7)
-            self.assertEqual(storage.load_profile()["count"], 26)
-            engine.match_face.return_value = True, .7
-            self.assertEqual(camera.Analysis("test").analyze(None), "Face matched")
+            for _ in range(3):
+                self.assertEqual(capture.analyze(None, 1.0), "Turn slightly left")
+                save.assert_not_called()
+            self.assertEqual(capture.index, 1)
+            self.assertEqual(capture.analyze(None, 2.0), "Face profile saved.")
+            self.assertEqual(capture.index, len(ENROLL_STEPS))
+            save.assert_called_once()
+        # A failed liveness check stops the enrolment and never saves.
+        session.feed.side_effect = EnrollmentError("Presentation attack suspected. Enrolment stopped.")
+        with mock.patch("engine.face_engine.FaceEngine", return_value=engine), \
+                mock.patch("engine.enrollment.EnrollmentSession", return_value=session), \
+                mock.patch("engine.enrollment.save_enrollment") as save:
+            capture = camera.Analysis("enroll")
+            with self.assertRaises(EnrollmentError):
+                capture.analyze(None, 1.0)
+            save.assert_not_called()
 
     def test_mirrored_cues_and_tracking(self):
         guide = camera.FaceGuide()
@@ -107,7 +123,9 @@ class SetupTests(TestCase):
 
     def test_preview_size_and_camera_selection(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        self.assertEqual(camera.display_frame(frame).shape, (450, 800, 3))
+        self.assertEqual(camera.display_frame(frame).shape, (720, 1280, 3))   # 720p is sent unchanged
+        wide = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertEqual(camera.display_frame(wide).shape, (720, 1280, 3))    # larger frames scale to 1280
         config = self.root / "config.json"
         with mock.patch.object(presence_config, "CONFIG_FILE", config):
             for val, expected in [(5, 5), (16, 0), (-1, 0), ("unknown", 0)]:
@@ -117,7 +135,7 @@ class SetupTests(TestCase):
     def test_local_status_and_restricted_verification(self):
         daemon = object.__new__(face_service.FaceDaemon)
         daemon.profile = None
-        daemon.verify_current_face = mock.Mock()
+        daemon.verify = mock.Mock()
         for request, status in [(b"STATUS", "unconfigured"), (b"VERIFY", "access_denied")]:
             name = r"\\.\pipe\HazeTest-" + uuid.uuid4().hex
             pipe = win32pipe.CreateNamedPipe(name, win32pipe.PIPE_ACCESS_DUPLEX,
@@ -142,4 +160,4 @@ class SetupTests(TestCase):
                 client.Close()
             thread.join(2)
             self.assertFalse(thread.is_alive())
-        daemon.verify_current_face.assert_not_called()
+        daemon.verify.assert_not_called()

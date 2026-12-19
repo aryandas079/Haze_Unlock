@@ -122,7 +122,12 @@ public sealed partial class MainWindow : Window
             notice.Message = "Please wait for setup to finish before closing Haze.";
         };
         Closed += (_, _) => { timer.Stop(); StopCamera(true); };
-        Select(0);
+        Select(Environment.GetCommandLineArgs() switch
+        {
+            [_, "--setup"] => 1,
+            [_, "--settings"] => 3,
+            _ => 0
+        });
         timer.Start();
     }
 

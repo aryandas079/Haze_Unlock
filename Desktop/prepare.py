@@ -12,6 +12,7 @@ MODULES = {
     "mediapipe": ("mediapipe", "mediapipe.tasks.python.vision"),
     "pywin32": ("win32api", "win32crypt", "win32pipe", "win32security"),
     "pywebview": ("webview",),
+    "onnxruntime": ("onnxruntime",),
 }
 
 
@@ -23,7 +24,7 @@ def check():
         package, minimum = line.split(">=")
         try:
             version = metadata.version(package)
-            if tuple(map(int, version.split(".")[:3])) < tuple(map(int, minimum.split("."))):
+            if tuple(map(int, version.split("."))) < tuple(map(int, minimum.split("."))):
                 return f"{package} needs version {minimum} or later."
             for module in MODULES[package]:
                 import_module(module)

@@ -16,7 +16,9 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from engine.face_engine import FaceEngine
-from service.presence_config import camera_index, desktop_camera_active, CHECK_INTERVAL, check_interval, label, load_timeout
+from service.absence import AbsenceTracker
+from service.face_service import session_locked
+from service.presence_config import camera_index, desktop_camera_active, check_interval, label, load_timeout
 
 LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
 MUTEX_NAME = "Global\\HazeUnlockPresence"
@@ -77,6 +79,13 @@ def is_locked():
         user32.CloseDesktop(desktop)
 
 
+def screen_locked():
+    """True while Windows is locked. The input desktop's name often still reads "Default" on the lock
+    screen, so the session state is asked too. Without it the watcher kept opening the camera every
+    second on the lock screen, where the sign-in face check needs it, and locked again every 2 minutes."""
+    return is_locked() or session_locked()
+
+
 def lock_workstation():
     """Immediately lock Windows session."""
     try:
@@ -129,6 +138,31 @@ def open_camera(index):
     return None
 
 
+def record_check(tracker, now, present, active, timeout):
+    """Log one check and return True when the walk-away lock is due."""
+    was_counting = tracker.counting
+    state, elapsed = tracker.check(now, present, active, timeout)
+    if state == "active":
+        if was_counting:
+            log_service("User activity detected (typing/mouse); resetting absence timer.")
+        return False
+    if state == "present":
+        if was_counting:
+            log_service("Face detected in front of screen; user presence confirmed.")
+        return False
+    if state == "lone_face":
+        log_service(f"Face seen once; not counted until seen again; absence duration: {elapsed:.1f}s / {timeout}s.")
+        return False
+    log_service(f"No face detected (double-take); absence duration: {elapsed:.1f}s / {timeout}s.")
+    if state != "lock":
+        return False
+    log_service(
+        f"User absent for {elapsed:.1f}s (configured timeout: {label(timeout)} reached). "
+        "Locking device immediately!"
+    )
+    return True
+
+
 def run():
     mutex = acquire_single_instance()
     if mutex is None:
@@ -136,9 +170,9 @@ def run():
 
     engine = FaceEngine()
     next_check = time.monotonic()
-    absence_start = None
+    tracker = AbsenceTracker()
     camera = None
-    log_service(f"Standalone presence watcher active: camera pulses every {int(CHECK_INTERVAL)}s.")
+    log_service(f"Standalone presence watcher active: camera pulses every {check_interval():g}s.")
 
     try:
         while True:
@@ -153,10 +187,10 @@ def run():
 
             try:
                 if timeout is None or desktop_camera_active():
-                    absence_start = None
+                    tracker.stop()
                     continue
-                if is_locked():
-                    absence_start = None
+                if screen_locked():
+                    tracker.stop()
                     continue
 
                 if camera is None or not camera.isOpened():
@@ -196,38 +230,13 @@ def run():
                     log_service("Camera read failed; presence check skipped.")
                     continue
 
-                if present:
-                    if absence_start is not None:
-                        log_service("Face detected in front of screen; user presence confirmed.")
-                    absence_start = None
-                    continue
-
-                if is_user_active(interval):
-                    if absence_start is not None:
-                        log_service("User activity detected (typing/mouse); resetting absence timer.")
-                    absence_start = None
-                    continue
-
-                # User is NOT active and NOT in front of camera
-                now = time.monotonic()
-                if absence_start is None:
-                    absence_start = now
-
-                elapsed = now - absence_start
-                log_service(f"No face detected (double-take); absence duration: {elapsed:.1f}s / {timeout}s.")
-
-                if elapsed >= float(timeout):
-                    log_service(
-                        f"User absent for {elapsed:.1f}s (configured timeout: {label(timeout)} reached). "
-                        "Locking device immediately!"
-                    )
+                if record_check(tracker, time.monotonic(), present, is_user_active(interval), timeout):
                     lock_workstation()
-                    absence_start = None
                     time.sleep(4.0)
                     next_check = time.monotonic()
 
             except Exception as exc:
-                absence_start = None
+                tracker.stop()
                 log_service(f"Presence sample skipped: {exc}")
     finally:
         if camera is not None:

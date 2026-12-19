@@ -12,14 +12,15 @@ internal static class Integration
 {
     internal const string Provider = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\" + ProviderId;
     internal const string Clsid = @"SOFTWARE\Classes\CLSID\" + ProviderId;
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string ServiceValue = "HazeUnlockService";
     internal const string Library = @"credential_provider\FaceCredentialProvider.dll";
     static readonly string[] Assets = ["hello_normal.bmp", "hello_scan.bmp", "hello_wink.bmp",
         "hello_normal.png", "hello_scan.png", "hello_wink.png", "hello_normal_hud.png", "hello_scan_hud.png",
         "hello_wink_hud.png", "hello_verified.wav"];
     static string Destination => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Haze Unlock Sign-in");
-    static string StartupCommand => $"\"{FileAt(@".venv\Scripts\pythonw.exe")}\" \"{FileAt(@"service\face_service.py")}\"";
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string existing, string? replacement, int flags);
+    const int MOVEFILE_DELAY_UNTIL_REBOOT = 4;
 
     internal static bool Registered(RegistryKey hive)
     {
@@ -56,14 +57,8 @@ internal static class Integration
         if (!Registered(hive) || !Equals(check?.GetValue(""), dll)) throw new IOException();
     }
 
-    internal static void Startup(RegistryKey hive, bool enable)
-    {
-        using var key = hive.CreateSubKey(RunKey);
-        if (enable) key.SetValue(ServiceValue, StartupCommand);
-        else key.DeleteValue(ServiceValue, false);
-        if (!Equals(key.GetValue(ServiceValue), enable ? StartupCommand : null))
-            throw new IOException("Could not update Haze startup for this account.");
-    }
+    // Starting Haze at sign-in belongs to this account, so the unelevated app sets it (see AutoStart).
+    internal static void Startup(bool enable) => AutoStart.Set(enable);
 
     static string StageProvider()
     {
@@ -136,10 +131,7 @@ internal static class Integration
         if (await Task.Run(NeedsMachineCleanup) || await Status(250) != "Offline")
             await Apply("uninstall");
         else
-        {
-            using var startup = Registry.CurrentUser.OpenSubKey(RunKey);
-            if (startup?.GetValue(ServiceValue) != null) Startup(Registry.CurrentUser, false);
-        }
+            Startup(false);  // the sign-in tasks and any old startup entry
         for (int attempt = 0; attempt < 12; ++attempt)
         {
             if (!GuardRunning() && await Status(300) == "Offline") return;
@@ -211,18 +203,48 @@ internal static class Integration
             if (action == "uninstall" && Directory.Exists(Destination))
             {
                 stage = 6;
-                foreach (var folder in Directory.EnumerateDirectories(Destination))
-                {
-                    var name = Path.GetFileName(folder);
-                    if (name.Length != 64 || !name.All(Uri.IsHexDigit)) continue;
-                    File.Delete(Path.Combine(folder, Library));
-                    foreach (var file in Assets)
-                        File.Delete(Path.Combine(folder, "assets", file));
-                }
+                if (!RemoveStaged(Destination, true)) return 6;
             }
             return 0;
         }
         catch { return stage; }
+    }
+
+    // Uninstall: every provider copy Haze staged (each install adds one), then the folder itself. Only Haze's own
+    // files and folders are removed, never anything else found there. A copy Windows still has open (LogonUI loads
+    // the provider) is deleted when Windows restarts; the registration is already gone, so it is never loaded again.
+    internal static bool RemoveStaged(string destination, bool atRestart)
+    {
+        bool removed = true;
+        foreach (var folder in Directory.EnumerateDirectories(destination))
+        {
+            var name = Path.GetFileName(folder);
+            if (name.Length != 64 || !name.All(Uri.IsHexDigit)) continue;
+            removed &= Remove(Path.Combine(folder, Library), false, atRestart);
+            foreach (var file in Assets)
+                removed &= Remove(Path.Combine(folder, "assets", file), false, atRestart);
+            // Folders go when empty; one that also holds something else stays, and that is not a failure.
+            foreach (var part in new[] { "assets", Path.GetDirectoryName(Library)!, "" })
+                Remove(Path.Combine(folder, part), true, atRestart);
+        }
+        Remove(destination, true, atRestart);  // stays only if something that is not Haze's is in it
+        return removed;
+    }
+
+    static bool Remove(string path, bool folder, bool atRestart)
+    {
+        try
+        {
+            if (!folder) File.Delete(path);
+            else if (Directory.Exists(path)) Directory.Delete(path);
+            return true;
+        }
+        catch (DirectoryNotFoundException) { return true; }  // already gone with its folder
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A folder is only deleted empty, so it follows the files queued before it.
+            return atRestart && MoveFileEx(path, null, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
     }
 
     internal static async Task Apply(string action)
@@ -233,7 +255,7 @@ internal static class Integration
         info.ArgumentList.Add(action);
         using var child = await Task.Run(() => Process.Start(info)) ?? throw new IOException("Could not launch setup.");
         await child.WaitForExitAsync();
-        if (child.ExitCode == 6) Startup(Registry.CurrentUser, false);
+        if (child.ExitCode == 6) Startup(false);
         if (child.ExitCode != 0) throw new IOException(child.ExitCode switch {
             2 => "Administrator access is required to change Windows sign-in.",
             3 => "Could not copy the Haze provider. Check the provider DLL and permissions.",
@@ -246,7 +268,7 @@ internal static class Integration
         if (Project.Registered() != enable) throw new IOException("Windows did not confirm the registration change.");
         if (action is "install" or "uninstall")
         {
-            Startup(Registry.CurrentUser, enable);
+            Startup(enable);
             if (action == "uninstall") await SendCommand("STOP", 350);
         }
     }

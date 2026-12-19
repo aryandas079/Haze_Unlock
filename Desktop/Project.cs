@@ -15,8 +15,27 @@ internal static class Project
 
     private static string FindRoot()
     {
-        if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "Backend")))
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Haze Unlock");
+        var packagedBackend = Path.Combine(AppContext.BaseDirectory, "Backend");
+        if (Directory.Exists(packagedBackend))
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+#if WINDOWS10_0_19041_0_OR_GREATER
+            // Use the physical location of the existing MSIX redirected files.
+            // External Python processes do not share the app's LocalAppData redirection.
+            if (File.Exists(Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml")))
+                local = Path.Combine(Windows.Storage.ApplicationData.Current.LocalCacheFolder.Path, "Local");
+#endif
+            var root = Path.Combine(local, "Haze Unlock", "Backend");
+            foreach (var source in Directory.EnumerateFiles(packagedBackend, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(packagedBackend, source);
+                var target = Path.Combine(root, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (!File.Exists(target) || !File.ReadAllBytes(source).AsSpan().SequenceEqual(File.ReadAllBytes(target)))
+                    File.Copy(source, target, true);
+            }
+            return root;
+        }
         var location = Path.Combine(AppContext.BaseDirectory, "project-location.txt");
         if (File.Exists(location))
             return Path.GetFullPath(File.ReadAllText(location).Trim());
@@ -31,7 +50,9 @@ internal static class Project
     public static int CameraIndex => Settings()["camera_index"] is JsonValue item
         && item.TryGetValue<int>(out var value) && value is >= 0 and <= 15 ? value : 0;
 
-    public static void ClearSetup()
+    // everything also removes the settings an install writes (security options, brightness bookkeeping),
+    // which a "Start over" keeps because they are not part of enrollment.
+    public static void ClearSetup(bool everything = false)
     {
         var dir = FileAt("data");
         if (!Directory.Exists(dir)) return;
@@ -40,6 +61,9 @@ internal static class Project
         foreach (var name in new[] { "credentials.enc", "face_profile.enc", "config.json", "presence_config.json",
                                      "theme.json", "capture.request" })
             File.Delete(Path.Combine(dir, name));
+        if (everything)
+            foreach (var name in new[] { "hazepad_config.json", "brightness_restore.json" })
+                File.Delete(Path.Combine(dir, name));
         foreach (var pending in Directory.EnumerateFiles(dir, "haze-*.pending")) File.Delete(pending);
     }
 

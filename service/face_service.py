@@ -8,17 +8,14 @@ os.environ["OPENCV_VIDEOIO_PRIORITY_OBSENSOR"] = "0"
 os.environ["OPENCV_VIDEOIO_PRIORITY_MSMF"] = "0"
 os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
 
-import time
+import ctypes
 import json
+import queue
 import subprocess
 import threading
-import win32api
-import win32con
-import win32pipe
-import win32file
-import win32security
-import pywintypes
-import ctypes
+import time
+from collections import deque
+
 import cv2
 import numpy as np
 
@@ -27,27 +24,66 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from engine import model_registry
+from engine.antispoof.camera_integrity import CameraIntegrityMonitor
+from engine.decision_engine import COUNTED_FAILURES, State
 from engine.face_engine import FaceEngine
-from engine.storage import load_profile, load_credentials
-from service.presence_config import camera_index, desktop_camera_active, auto_brighten_enabled, CHECK_INTERVAL, label, load_timeout, max_missed_checks
+from engine.hazepad_config import describe, load_config
+from engine.storage import current_user_sid, load_credentials, load_profile
+from engine.verification import VerificationRun
+from service import secure_ipc
+from service.absence import AbsenceTracker
+from service.authentication_session import AuthenticationSession, RetryLimiter
+from service.camera_manager import CameraBusy, CameraDisconnected, CameraManager, CameraUnavailable
+from service.presence_config import (CHECK_INTERVAL, CONFIG_FILE, auto_brighten_enabled, camera_index,
+                                     desktop_camera_active, label, load_timeout, max_missed_checks)
 
 PIPE_NAME = r"\\.\pipe\HazeUnlockPipe"
 LOG_FILE = r"C:\Users\Public\HazeUnlock.log"
+SYSTEM_SID = "S-1-5-18"
 # Gamma 0.5 lift used for dark lock-screen frames when Auto-brighten is on.
 _LIFT_LUT = np.array([min(255, int(round(255 * ((i / 255.0) ** 0.5)))) for i in range(256)], dtype=np.uint8)
-MIN_LIVENESS_FRAMES = 2
+# A frame, or the face in it, darker than this (mean luminance, 0-255) is low light.
+LOW_LIGHT_LUMA = 85.0
+# Auto-brighten keeps the lock screen lit this long after the last dark frame or sighting of a
+# face, so the light stays steady through back-to-back face checks instead of pulsing.
+ILLUMINATE_HOLD_S = 15.0
+# Lock-screen polling with nobody in front of the camera ends quickly (LED off) without a decision.
+NO_FACE_GIVE_UP_S = 0.6
+
+_log_queue: "queue.Queue[str]" = queue.Queue(maxsize=2000)
+
+
+def _log_writer():
+    while True:
+        line = _log_queue.get()
+        try:
+            with open(LOG_FILE, "a", encoding="utf-8") as handle:
+                handle.write(line)
+        except Exception:
+            pass
+
+
+if os.name == "nt":
+    threading.Thread(target=_log_writer, name="haze-log", daemon=True).start()
+
 
 def log_service(msg):
-    timestamp = time.strftime("[%H:%M:%S]")
-    line = f"{timestamp} [SERVICE] {msg}\n"
+    """Asynchronous diagnostic log. Never pass secrets, embeddings or images here."""
+    line = f"{time.strftime('[%H:%M:%S]')} [SERVICE] {msg}\n"
     print(line.strip(), flush=True)
+    if os.name != "nt":
+        return
     try:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(line)
-    except Exception:
+        _log_queue.put_nowait(line)
+    except queue.Full:
         pass
 
+
 def get_pipe_security_attributes():
+    import win32api
+    import win32con
+    import win32security
     # Only the daemon owner and Windows sign-in need this local pipe.
     sa = win32security.SECURITY_ATTRIBUTES()
     token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
@@ -57,19 +93,23 @@ def get_pipe_security_attributes():
         token.Close()
     sid = win32security.ConvertSidToStringSid(owner)
     sa.SECURITY_DESCRIPTOR = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
-        f"D:(A;;GA;;;SY)(A;;GA;;;{sid})", win32security.SDDL_REVISION_1)
+        f"D:P(A;;GA;;;SY)(A;;GA;;;{sid})", win32security.SDDL_REVISION_1)
     return sa
 
 
 def system_client(pipe):
-    # The desktop app can check status, but only Windows can request a sign-in.
+    """True only when the connected client runs as LocalSystem (LogonUI's credential provider)."""
+    import pywintypes
+    import win32api
+    import win32con
+    import win32security
     try:
         win32security.ImpersonateNamedPipeClient(pipe)
         try:
             token = win32security.OpenThreadToken(win32api.GetCurrentThread(), win32con.TOKEN_QUERY, True)
             try:
                 sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
-                return win32security.ConvertSidToStringSid(sid) == "S-1-5-18"
+                return win32security.ConvertSidToStringSid(sid) == SYSTEM_SID
             finally:
                 token.Close()
         finally:
@@ -78,99 +118,186 @@ def system_client(pipe):
         return False
 
 
+def _desktop_name():
+    user32 = ctypes.windll.user32
+    handle = user32.OpenInputDesktop(0, False, 0x0001)
+    if not handle:
+        return "Winlogon" if ctypes.GetLastError() == 5 else None
+    try:
+        buf = ctypes.create_unicode_buffer(64)
+        needed = ctypes.c_ulong()
+        if user32.GetUserObjectInformationW(handle, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed)):
+            return buf.value
+        return None
+    finally:
+        user32.CloseDesktop(handle)
+
+
+def session_locked() -> bool:
+    """True only when Windows reports this process's session as locked (or disconnected,
+    as during a user switch). Unknown states count as unlocked, so nothing is released."""
+    from ctypes import wintypes
+
+    class WTSINFOEX_LEVEL1_W(ctypes.Structure):
+        _fields_ = [("SessionId", wintypes.ULONG), ("SessionState", ctypes.c_int), ("SessionFlags", wintypes.LONG),
+                    ("WinStationName", wintypes.WCHAR * 33), ("UserName", wintypes.WCHAR * 21),
+                    ("DomainName", wintypes.WCHAR * 18), ("LogonTime", ctypes.c_longlong),
+                    ("ConnectTime", ctypes.c_longlong), ("DisconnectTime", ctypes.c_longlong),
+                    ("LastInputTime", ctypes.c_longlong), ("CurrentTime", ctypes.c_longlong),
+                    ("IncomingBytes", wintypes.DWORD), ("OutgoingBytes", wintypes.DWORD),
+                    ("IncomingFrames", wintypes.DWORD), ("OutgoingFrames", wintypes.DWORD),
+                    ("IncomingCompressedBytes", wintypes.DWORD), ("OutgoingCompressedBytes", wintypes.DWORD)]
+
+    class WTSINFOEXW(ctypes.Structure):
+        _fields_ = [("Level", wintypes.DWORD), ("Data", WTSINFOEX_LEVEL1_W)]
+
+    wtsapi = ctypes.windll.wtsapi32
+    kernel32 = ctypes.windll.kernel32
+    session = wintypes.DWORD()
+    if not kernel32.ProcessIdToSessionId(kernel32.GetCurrentProcessId(), ctypes.byref(session)):
+        return False
+    buffer = ctypes.c_void_p()
+    size = wintypes.DWORD()
+    WTSSessionInfoEx = 25
+    if not wtsapi.WTSQuerySessionInformationW(None, session.value, WTSSessionInfoEx, ctypes.byref(buffer),
+                                              ctypes.byref(size)):
+        return False
+    try:
+        if size.value < ctypes.sizeof(WTSINFOEXW):
+            return False
+        info = ctypes.cast(buffer, ctypes.POINTER(WTSINFOEXW)).contents
+        WTS_SESSIONSTATE_LOCK, WTSDisconnected = 0, 4
+        return info.Level == 1 and (info.Data.SessionFlags == WTS_SESSIONSTATE_LOCK or
+                                    info.Data.SessionState == WTSDisconnected)
+    finally:
+        wtsapi.WTSFreeMemory(buffer)
+
+
+def _face_luma(observation):
+    """Mean luminance of the face the last frame found, or None when it found no face."""
+    if observation is None or not getattr(observation, "faces", 0):
+        return None
+    quality = getattr(observation, "quality", None)
+    luma = float(getattr(quality, "brightness", 0.0) or 0.0)
+    return luma if luma > 0.0 else None
+
+
 class FaceDaemon:
-    def __init__(self, camera_index=0):
+    def __init__(self, camera_index=0, *, engine=None, start_threads=True, sid=None, locked_check=None):
         self.camera_index = camera_index
-        self.camera_lock = threading.Lock()
+        self.config = load_config()
         self.presence_interval = CHECK_INTERVAL
         self.presence_missed_checks = 0
         self.presence_timeout = load_timeout()
         self.presence_max_missed_checks = max_missed_checks(self.presence_timeout)
+        self.engine_error = None
+        self._engine_ready = threading.Event()
         log_service("Initializing FaceDaemon engine...")
-        self.engine = FaceEngine()
-        self.profile = load_profile()
-        self.camera = None
-        from service.brightness import BrightnessController
-        self.brightness = BrightnessController(log_service)
-        if self.profile:
-            log_service(f"Loaded profile for user: {self.profile['username']} ({len(self.profile['embeddings'])} embeddings)")
+        self.engine = engine
+        if self.engine is not None:
+            self._engine_ready.set()
+        elif start_threads:
+            threading.Thread(target=self._init_engine, name="haze-engine-init", daemon=True).start()
         else:
-            log_service("Warning: No enrolled profile found yet.")
+            self._init_engine()
+        self.sid = sid or self._own_sid()
+        self.locked_check = locked_check or session_locked
+        self.profile = load_profile()
+        self.camera = CameraManager(lambda: self.camera_index, busy_check=desktop_camera_active, release_async=True)
+        self.integrity = CameraIntegrityMonitor()
+        self.limiter = RetryLimiter(self.config.session)
+        self.events = deque(maxlen=50)
+        self.last_result = None
+        self.last_face_verified_at = 0.0
+        self.legacy_provider_seen = False
+        self.brightness = None
+        self._lit_until = 0.0  # Auto-brighten: the lock screen stays lit until this monotonic time
+        if start_threads:
+            from service.brightness import BrightnessController
+            self.brightness = BrightnessController(
+                log_service, state_file=os.path.join(os.path.dirname(CONFIG_FILE), "brightness_restore.json"))
+        if self.profile:
+            log_service(f"Loaded face profile ({self.profile['count']} templates, schema {self.profile['schema']}).")
+            if not self.profile.get("model_current", True):
+                log_service("Warning: profile was enrolled with a different recognition model; re-enrol.")
+        else:
+            log_service("Warning: no enrolled profile for this account.")
+        if start_threads:
+            threading.Thread(target=self._run_wake_monitor, daemon=True).start()
+            threading.Thread(target=self._run_presence_monitor, daemon=True).start()
 
-        # Start background Lock & Wake monitor
-        threading.Thread(target=self._run_wake_monitor, daemon=True).start()
-        # Sample presence periodically while Windows is unlocked.
-        threading.Thread(target=self._run_presence_monitor, daemon=True).start()
+    def _init_engine(self):
+        try:
+            eng = FaceEngine()
+            start = time.perf_counter()
+            eng.warm_up()
+            self.engine = eng
+            log_service(f"Models verified and warmed up in {(time.perf_counter() - start) * 1000:.0f} ms.")
+        except model_registry.ModelIntegrityError as exc:
+            self.engine_error = str(exc)
+            log_service(f"ERROR: face models unavailable, face unlock disabled: {exc}")
+        except Exception as exc:
+            self.engine_error = str(exc)
+            log_service(f"ERROR: face engine initialization failed: {exc}")
+        finally:
+            self._engine_ready.set()
+
+    @staticmethod
+    def _own_sid():
+        try:
+            return current_user_sid()
+        except Exception:
+            return None
+
+    # ------------------------------------------------------------------
+    # Lock-screen wake and sign-in confirmation
+    # ------------------------------------------------------------------
 
     def _run_wake_monitor(self):
+        """Notice locks, and when Windows confirms a sign-in.
+
+        The service runs as the user and cannot send keys to the secure lock screen, so the
+        credential provider (inside LogonUI) moves the clock page to the PIN page instead.
         """
-        Background monitor that detects when the workstation is locked or wakes from sleep.
-        Automatically dismisses the Lock Screen curtain by sending a wake pulse (VK_SPACE)
-        so that Windows LogonUI is immediately active and looking for the user's face.
-        """
-        user32 = ctypes.windll.user32
         last_desktop = None
         log_service("Lock & Wake monitor thread active.")
-
         while True:
             try:
                 time.sleep(0.04)
-                hDesk = user32.OpenInputDesktop(0, False, 0x0001)
-                if not hDesk:
+                current = _desktop_name()
+                if current is None:
                     continue
-
-                buf = ctypes.create_unicode_buffer(64)
-                needed = ctypes.c_ulong()
-                user32.GetUserObjectInformationW(hDesk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed))
-                user32.CloseDesktop(hDesk)
-                cur_desktop = buf.value
-
-                # Detect transition into locked state (Winlogon desktop)
-                if cur_desktop == "Winlogon" and last_desktop != "Winlogon":
-                    log_service("Workstation locked / Winlogon desktop detected. Lifting lock screen curtain with VK_UP...")
-                    time.sleep(0.02)
-                    # Use VK_UP (0x26) with KEYEVENTF_EXTENDEDKEY (1) instead of VK_SPACE
-                    # to lift the lock screen curtain cleanly without inserting a space/dot into the PIN box!
-                    user32.keybd_event(0x26, 0x48, 1, 0)
-                    time.sleep(0.01)
-                    user32.keybd_event(0x26, 0x48, 1 | 2, 0)
-
-                last_desktop = cur_desktop
+                if current == "Winlogon" and last_desktop not in (None, "Winlogon"):
+                    log_service("Workstation locked.")
+                elif last_desktop == "Winlogon" and current != "Winlogon":
+                    if session_locked():
+                        # The clock page can show on another desktop while the PC stays locked:
+                        # that is not a sign-in. Keep watching for the real unlock.
+                        time.sleep(0.2)
+                        continue
+                    self._end_illumination()
+                    # Windows accepted a sign-in (face-assisted or manual): clear retry counters.
+                    via_face = time.monotonic() - self.last_face_verified_at < 15.0
+                    self.limiter.windows_signin_confirmed()
+                    self._event("windows_unlocked", "face" if via_face else "other_method")
+                last_desktop = current
             except Exception:
                 time.sleep(0.5)
 
     def _is_user_active(self, idle_threshold_sec=5.0):
-        """Return True if user has interacted with keyboard or mouse recently."""
         class LASTINPUTINFO(ctypes.Structure):
             _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
         lii = LASTINPUTINFO()
         lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
         if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-            tick = ctypes.windll.kernel32.GetTickCount()
-            idle_sec = (tick - lii.dwTime) / 1000.0
+            idle_sec = (ctypes.windll.kernel32.GetTickCount() - lii.dwTime) / 1000.0
             return idle_sec < idle_threshold_sec
         return False
 
     def _is_locked(self):
-        """Return True when the active input desktop is the secure Winlogon desktop or access-denied."""
-        user32 = ctypes.windll.user32
-        h_desk = user32.OpenInputDesktop(0, False, 0x0001)
-        if not h_desk:
-            err = ctypes.GetLastError()
-            return (err == 5)
-
-        try:
-            buf = ctypes.create_unicode_buffer(64)
-            needed = ctypes.c_ulong()
-            ok = user32.GetUserObjectInformationW(
-                h_desk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed)
-            )
-            return bool(ok and buf.value.lower() == "winlogon")
-        finally:
-            user32.CloseDesktop(h_desk)
+        return _desktop_name() == "Winlogon"
 
     def _is_presence_service_running(self):
-        """Check if standalone presence_service.py is running to avoid camera contention."""
         kernel32 = ctypes.windll.kernel32
         h_mutex = kernel32.OpenMutexW(0x00100000, False, "Global\\HazeUnlockPresence")
         if h_mutex:
@@ -179,41 +306,28 @@ class FaceDaemon:
         return False
 
     def _is_valid_face_presence(self, frame, face):
-        """Validate face presence to avoid phantom resets caused by background noise or low light."""
+        """Presence only (walk-away lock): a plausible face, not an authentication decision."""
         if face is None:
             return False
         w, h = int(face[2]), int(face[3])
         if w < 40 or h < 40:
             return False
-        conf = float(face[14]) if len(face) > 14 else 1.0
-        if conf < 0.55:
+        if (float(face[14]) if len(face) > 14 else 1.0) < 0.55:
             return False
         H, W = frame.shape[:2]
         x1, y1 = max(0, int(face[0])), max(0, int(face[1]))
-        x2, y2 = min(W, x1 + w), min(H, y1 + h)
-        crop = frame[y1:y2, x1:x2]
+        crop = frame[y1:min(H, y1 + h), x1:min(W, x1 + w)]
         if crop.size == 0:
             return False
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        mean_lum = float(np.mean(gray))
-        lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-        if mean_lum < 5.0 or lap_var < 0.6:
-            return False
-        return True
+        return float(np.mean(gray)) >= 5.0 and float(cv2.Laplacian(gray, cv2.CV_64F).var()) >= 0.6
 
     def _run_presence_monitor(self):
-        """Lock immediately after the configured face-absence timeout runs out."""
-        log_service(
-            "Presence monitor active: every %.1fs; auto-lock after %s."
-            % (
-                self.presence_interval,
-                label(self.presence_timeout),
-            )
-        )
-
+        """Lock after the configured face-absence timeout (walk-away auto-lock)."""
+        log_service("Presence monitor active: every %.1fs; auto-lock after %s."
+                    % (self.presence_interval, label(self.presence_timeout)))
         next_check = time.monotonic()
-        absence_start = None
-
+        tracker = AbsenceTracker()
         while True:
             self.presence_timeout = load_timeout()
             next_check += self.presence_interval
@@ -223,350 +337,386 @@ class FaceDaemon:
             else:
                 next_check = time.monotonic()
             try:
-                # If standalone presence_service is running, let it handle presence to avoid camera clash
-                if self._is_presence_service_running():
-                    absence_start = None
+                if self.engine is None or self._is_presence_service_running():
+                    tracker.stop()
                     continue
-
-                if self.presence_timeout is None or desktop_camera_active():
-                    absence_start = None
+                # While locked the camera belongs to the sign-in face check. The desktop name alone
+                # can briefly read "Default" during a lock, so ask Windows for the session state too.
+                if (self.presence_timeout is None or desktop_camera_active() or self._is_locked()
+                        or session_locked()):
+                    tracker.stop()
                     continue
-                if self._is_locked():
-                    absence_start = None
-                    continue
-
-                # Do not compete with an active lock-screen verification.
-                if not self.camera_lock.acquire(False):
-                    continue
-
-                present = False
-                sample_ok = False
+                present = sample_ok = False
                 try:
-                    if self.ensure_camera():
-                        # Instant detection on frame 1; double-take frame 2 if frame 1 missed
-                        ok1, frame1 = self.camera.read()
-                        if ok1:
+                    with self.camera.lease("presence", wait=0) as camera:
+                        seq = 0
+                        for attempt in range(2):
+                            frame = camera.next_frame(seq, timeout=0.8)
+                            seq = frame.seq
                             sample_ok = True
-                            face1, _ = self.engine.detect_face(frame1)
-                            if self._is_valid_face_presence(frame1, face1):
+                            face, _ = self.engine.detect_face(frame.image)
+                            if self._is_valid_face_presence(frame.image, face):
                                 present = True
-
-                        if not present:
-                            time.sleep(0.08)
-                            ok2, frame2 = self.camera.read()
-                            if ok2:
-                                sample_ok = True
-                                face2, _ = self.engine.detect_face(frame2)
-                                if self._is_valid_face_presence(frame2, face2):
-                                    present = True
-                                elif face2 is None:
-                                    enh2 = self.engine.preprocess_lighting(frame2)
-                                    face2_enh, _ = self.engine.detect_face(enh2)
-                                    if self._is_valid_face_presence(enh2, face2_enh):
-                                        present = True
-                finally:
-                    # Synchronous release so the camera LED cleanly blinks off after each 3s check
-                    cam = self.camera
-                    self.camera = None
-                    if cam is not None:
-                        try:
-                            if cam.isOpened():
-                                cam.release()
-                        except Exception:
-                            pass
-                        log_service("Camera hardware released (LED off).")
-                    self.camera_lock.release()
-
+                                break
+                except (CameraBusy, CameraUnavailable, CameraDisconnected, TimeoutError):
+                    continue
                 if not sample_ok:
                     continue
-
-                if present:
-                    if absence_start is not None:
-                        log_service("Presence confirmed in front of screen; user active.")
-                    absence_start = None
+                # A lone face no longer restarts the count (see AbsenceTracker); keyboard or mouse use does.
+                state, elapsed = tracker.check(time.monotonic(), present,
+                                               self._is_user_active(self.presence_interval), self.presence_timeout)
+                if state in ("active", "present"):
                     continue
-
-                if self._is_user_active(self.presence_interval):
-                    if absence_start is not None:
-                        log_service("User activity detected (typing/mouse); resetting absence timer.")
-                    absence_start = None
-                    continue
-
-                now = time.monotonic()
-                if absence_start is None:
-                    absence_start = now
-
-                elapsed = now - absence_start
-                log_service(f"No face detected (double-take); absence duration: {elapsed:.1f}s / {self.presence_timeout}s.")
-
-                if elapsed >= float(self.presence_timeout):
-                    log_service(
-                        f"No face detected for {elapsed:.1f}s (configured timeout: {label(self.presence_timeout)} reached). "
-                        "Locking workstation immediately!"
-                    )
+                note = "Face seen once; not counted until seen again" if state == "lone_face" else "No face detected"
+                log_service(f"{note}; absence duration: {elapsed:.1f}s / {self.presence_timeout}s.")
+                if state == "lock":
+                    log_service(f"Configured timeout ({label(self.presence_timeout)}) reached. Locking workstation.")
                     ctypes.windll.user32.LockWorkStation()
                     try:
                         subprocess.run(["rundll32.exe", "user32.dll,LockWorkStation"], check=False)
                     except Exception:
                         pass
-                    absence_start = None
                     time.sleep(4.0)
                     next_check = time.monotonic()
             except Exception as exc:
-                absence_start = None
+                tracker.stop()
                 log_service("Presence monitor sample skipped: %s" % exc)
 
-    def ensure_camera(self):
-        """Open the camera with ultra-low latency using DirectShow native backend."""
-        if self.camera is None or not self.camera.isOpened():
-            # Try DirectShow first for fast 400ms startup (MSMF takes >1100ms on many webcams)
-            self.camera = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
-            if not self.camera.isOpened():
-                self.camera = cv2.VideoCapture(self.camera_index, cv2.CAP_MSMF)
-            if self.camera.isOpened():
-                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        return self.camera.isOpened() if self.camera else False
+    # ------------------------------------------------------------------
+    # Verification
+    # ------------------------------------------------------------------
 
-    def release_camera(self):
-        """Release the camera hardware IMMEDIATELY so the camera light turns off without blocking the caller."""
-        cam = self.camera
-        self.camera = None
-        if cam is not None:
-            def _close_cam():
-                try:
-                    if cam.isOpened():
-                        cam.release()
-                except Exception:
-                    pass
-                log_service("Camera hardware released (LED off).")
+    def _event(self, kind, detail, latency_ms=None):
+        self.events.append({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "event": kind, "detail": detail,
+                            "latency_ms": None if latency_ms is None else round(latency_ms)})
 
-            threading.Thread(target=_close_cam, daemon=True).start()
+    def verify(self, session: AuthenticationSession, send_progress=None, is_lock_screen=True):
+        """Run one bound biometric attempt. Returns the final reply dict (never raises)."""
+        def finish(status, state, reason, **extra):
+            reply = session.bound_result(status, state, reason)
+            reply.update(extra)
+            return reply
 
-    def verify_current_face(self, timeout_sec=2.0, is_lock_screen=None):
-        """
-        Runs face recognition with ultra-fast <0.5s matching, 12,500+ dense 3D depth
-        biometrics, and multi-layer anti-spoofing against phones, photos, and videos.
-        GUARANTEES camera is opened only during verification and released immediately after.
-        If low light is detected on the lock screen, brightens display panel to 100% to illuminate user.
-        """
+        if not self._engine_ready.is_set():
+            self._engine_ready.wait(timeout=25.0)
+        if self.engine is None:
+            return finish("error", State.ERROR.value, "models_unavailable")
+        allowed, retry_after, why = self.limiter.check()
+        if not allowed:
+            log_service(f"Face unlock locked out ({why}).")
+            return finish("locked_out", State.REJECTED.value, why,
+                          retry_after_s=None if retry_after == float("inf") else round(retry_after))
         if not self.profile:
             self.profile = load_profile()
-            if not self.profile:
-                return {"status": "error", "message": "No enrolled profile"}
+        if not self.profile:
+            return finish("error", State.ERROR.value, "no_enrolled_profile")
+        if self.profile["sid"] != session.user_sid:
+            log_service("Verification requested for a different Windows account; refused.")
+            return finish("wrong_user", State.REJECTED.value, "profile_belongs_to_another_account")
 
-        username = self.profile["username"]
-        enrolled = self.profile["embeddings"]
-
-        if is_lock_screen is None:
-            is_lock_screen = self._is_locked()
-
-        boosted = False
-        with self.camera_lock:
-            log_service(f"Opening camera for fast face verification (is_lock_screen={is_lock_screen})...")
+        run = VerificationRun(self.engine, self.profile, session_id=session.session_id)
+        decision = run.start()
+        low_light = False
+        # Auto-brighten in low light: lock screen only, never a credential dialog over the desktop.
+        brighten = bool(is_lock_screen and auto_brighten_enabled())
+        started = time.perf_counter()
+        last_sent = None
+        try:
+            if decision.terminal:
+                return self._final(session, run, decision, started, low_light, brighten and self._illuminating())
+            if brighten and self._illuminating():
+                # Still lit from the last check: keep the light on while the camera settles.
+                self._illuminate()
+            trust = self.integrity.check(self.camera_index)
             try:
-                if not self.ensure_camera():
-                    log_service("ERROR: Could not access camera.")
-                    return {"status": "error", "message": "Could not access camera"}
-
-                start_time = time.perf_counter()
-                frames_tested = 0
-                consecutive_verified = 0
-                self.engine.reset_blink_history(clear_cooldown=True)
-                detected_low_light = False
-
-                while time.perf_counter() - start_time < timeout_sec:
-                    ret, frame = self.camera.read()
-                    if not ret:
-                        continue
-
-                    frames_tested += 1
-                    gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                    mean_luminance = float(np.mean(gray_frame))
-                    # Auto-brighten (lock screen, opt-in): lift a dark frame before detection so the face can be seen.
-                    if is_lock_screen and mean_luminance < 60.0 and auto_brighten_enabled():
-                        frame = cv2.LUT(frame, _LIFT_LUT)
-                        gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                        mean_luminance = float(np.mean(gray_frame))
-                    face_luminance = mean_luminance
-
-                    face, status = self.engine.detect_face(frame)
-                    if face is not None:
-                        H, W = frame.shape[:2]
-                        fx, fy, fw, fh = int(face[0]), int(face[1]), int(face[2]), int(face[3])
-                        crop = gray_frame[max(0, fy):min(H, fy + fh), max(0, fx):min(W, fx + fw)]
-                        if crop.size > 0:
-                            face_luminance = float(np.mean(crop))
-
-                    if mean_luminance < 85.0 or face_luminance < 85.0:
-                        detected_low_light = True
-                        if is_lock_screen and not boosted and auto_brighten_enabled():
-                            boosted = self.brightness.boost()
-                            if boosted:
-                                log_service(
-                                    f"Low light detected (frame={mean_luminance:.1f}, face={face_luminance:.1f} < 85.0). "
-                                    "Brightening screen to 100% on lock screen to illuminate face."
-                                )
-
-                    if face is None:
-                        # If no face is in front of the lens after 2 frames (~350ms),
-                        # release camera hardware immediately so LED blinks briefly and turns OFF.
-                        if frames_tested >= 2:
+                with self.camera.lease("verification", wait=1.5) as camera:
+                    camera.stabilize(max_ms=150.0)
+                    decision = run.camera_ready(trust)
+                    analysis_started = time.perf_counter()
+                    seq = 0
+                    while not decision.terminal:
+                        decision = run.tick()
+                        if decision.terminal:
                             break
-                        continue
+                        try:
+                            frame = camera.next_frame(seq, timeout=0.6)
+                        except TimeoutError:
+                            continue
+                        seq = frame.seq
+                        image = frame.image
+                        mean = float(image[::4, ::4].mean())
+                        if brighten and mean < 60.0:
+                            image = cv2.LUT(image, _LIFT_LUT)
+                        decision = run.feed(image, frame.seq, frame.captured_at)
+                        # A bright room behind a dark face is low light too: judge the face itself.
+                        face_luma = _face_luma(run.last_observation)
+                        dark = mean < LOW_LIGHT_LUMA or (face_luma is not None and face_luma < LOW_LIGHT_LUMA)
+                        low_light = low_light or dark
+                        if brighten and (dark or (face_luma is not None and self._illuminating())):
+                            # Light the face, and keep it lit while someone is in front of the screen.
+                            self._illuminate()
+                        if not decision.terminal and run.frames >= 3 and \
+                                time.perf_counter() - analysis_started > NO_FACE_GIVE_UP_S:
+                            # Nobody in front of the camera: end quickly so the LED goes off.
+                            decision = run.abandon_if_no_face()
+                        if send_progress and not decision.terminal:
+                            lit = brighten and self._illuminating()
+                            key = (decision.state, decision.status, decision.prompt, low_light, lit)
+                            if key != last_sent:
+                                last_sent = key
+                                if not send_progress(secure_ipc.progress(session.nonce, decision.state.value,
+                                                                         decision.status, decision.prompt,
+                                                                         low_light=low_light, fill_light=lit)):
+                                    decision = run.fail("client_disconnected")
+            except CameraBusy:
+                decision = run.fail("camera_busy")
+            except (CameraUnavailable, CameraDisconnected) as exc:
+                decision = run.fail("camera_unavailable")
+                log_service(f"Camera error: {exc}")
+            return self._final(session, run, decision, started, low_light, brighten and self._illuminating())
+        except Exception as exc:  # anything unexpected fails closed
+            log_service(f"Verification error: {type(exc).__name__}")
+            self.last_result = {"state": State.ERROR.value, "reason": "internal_error",
+                                "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+            return session.bound_result("error", State.ERROR.value, "internal_error")
 
-                    # Ignore tiny background objects or distant faces (< 55px)
-                    if face[2] < 55 or face[3] < 55:
-                        if frames_tested >= 2:
-                            break
-                        continue
+    # ------------------------------------------------------------------
+    # Auto-brighten in low light
+    # ------------------------------------------------------------------
 
-                    # Dual-pass lighting invariant feature extraction
-                    feat_raw = self.engine.extract_features(frame, face)
-                    is_match, similarity = self.engine.match_face(feat_raw, enrolled)
-                    eval_frame = frame
-                    enh_frame = None
+    def _illuminating(self) -> bool:
+        return time.monotonic() < self._lit_until
 
-                    if not is_match or similarity < 0.48:
-                        enh_frame = self.engine.preprocess_lighting(frame)
-                        feat_enh = self.engine.extract_features(enh_frame, face)
-                        m_enh, sim_enh = self.engine.match_face(feat_enh, enrolled)
-                        if sim_enh > similarity:
-                            is_match, similarity = m_enh, sim_enh
-                            eval_frame = enh_frame
+    def _illuminate(self):
+        """Light the lock screen (or keep it lit) for ILLUMINATE_HOLD_S more seconds."""
+        if not self._illuminating():
+            log_service("Auto-brighten: low light on the lock screen; lighting the screen.")
+        self._lit_until = time.monotonic() + ILLUMINATE_HOLD_S
+        if self.brightness:
+            self.brightness.boost(ILLUMINATE_HOLD_S)
 
-                    is_live, liveness_score, liveness_msg = self.engine.check_liveness(
-                        frame, face, enhanced=enh_frame
-                    )
-                    elapsed_ms = (time.perf_counter() - start_time) * 1000
-                    log_service(
-                        f"Frame {frames_tested}: match={is_match} "
-                        f"(sim={similarity:.3f}), liveness={is_live} "
-                        f"(score={liveness_score:.2f}; {liveness_msg}) [{elapsed_ms:.1f}ms]"
-                    )
-                    # Ultra-fast <0.5s sub-second unlock target:
-                    # Verified live human with genuine face match unlocks instantly on Frame 1 (~380ms)
-                    target_frames = 1 if similarity >= 0.40 else 2
+    def _end_illumination(self):
+        """Windows unlocked: give the screen its own brightness back at once."""
+        self._lit_until = 0.0
+        if self.brightness:
+            self.brightness.restore()
 
-                    if is_match and is_live:
-                        consecutive_verified += 1
-                        if consecutive_verified >= target_frames:
-                            log_service(
-                                f"Robust <0.6s face unlock verified for user {username} in {elapsed_ms:.1f}ms ({frames_tested} frames, consecutive={consecutive_verified})!"
-                            )
-                            creds = load_credentials()
-                            from service.sound_config import load_sound
-                            configured_sound = load_sound()
-                            resp = {
-                                "status": "verified",
-                                "username": username,
-                                "confidence": round(similarity * 100, 1),
-                                "message": f"Welcome back, {username}!",
-                                "low_light": detected_low_light,
-                                "sound": configured_sound,
-                            }
-                            if creds:
-                                if creds.get("pin"):
-                                    resp["pin"] = creds["pin"]
-                                if creds.get("password"):
-                                    resp["password"] = creds["password"]
-                                if creds.get("domain"):
-                                    resp["domain"] = creds["domain"]
-                            return resp
-                    else:
-                        consecutive_verified = 0
-                        # Immediate abort only on definitive physical presentation spoofs
-                        # (phone chassis border, screen bezel, OLED subpixel emitter raster)
-                        msg_lower = liveness_msg.lower()
-                        is_hard_spoof = (
-                            not is_live and any(kw in msg_lower for kw in ("chassis", "bezel", "raster", "gamut", "glare", "static photo"))
-                        )
-                        if is_hard_spoof:
-                            log_service(f"HARD SPOOF DETECTED: {liveness_msg}. Immediately aborting verification session.")
-                            return {"status": "failed", "message": f"Spoof detected: {liveness_msg}", "low_light": detected_low_light}
+    def _final(self, session, run, decision, started, low_light, fill_light=False):
+        latency = (time.perf_counter() - started) * 1000.0
+        state = decision.state
+        metrics = dict(decision.metrics, timings=run.timing_summary())
+        self.last_result = {"state": state.value, "reason": decision.reason, "latency_ms": round(latency),
+                            "metrics": metrics, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if state is State.VERIFIED:
+            self.limiter.record_success()
+            self.last_face_verified_at = time.monotonic()
+            status = "verified"
+        elif state in COUNTED_FAILURES:
+            self.limiter.record_failure()
+            status = "failed"
+        elif state is State.TIMEOUT:
+            status = "no_face"
+        else:
+            status = "error"
+        if state is not State.TIMEOUT:
+            self._event("verification", f"{state.value}:{decision.reason}", latency)
+        log_service(f"Verification {state.value} ({decision.reason}) in {latency:.0f} ms, "
+                    f"{metrics.get('usable_frames')} usable frames.")
+        reply = session.bound_result(status, state.value, decision.reason)
+        reply.update({"status_text": decision.status, "low_light": low_light, "fill_light": bool(fill_light),
+                      "latency_ms": round(latency)})
+        if status == "verified":
+            # The unlock sound plays here, in this long-running process. The sign-in provider used to
+            # play it, but LogonUI closes as soon as Windows unlocks (often under a second after this
+            # reply), which cut the sound off. "none" tells the provider not to play a second copy.
+            self._unlock_sound()
+            reply["sound"] = "none"
+            # Only a VERIFIED decision, bound to this nonce and account, ever carries the secret.
+            reply["username"] = self.profile.get("username", "")
+            creds = load_credentials(expected_sid=session.user_sid)
+            if creds:
+                for key in ("pin", "password", "domain"):
+                    if creds.get(key):
+                        reply[key] = creds[key]
+        elif status == "failed":
+            self._failure_sound()
+        return reply
 
-                elapsed_total = (time.perf_counter() - start_time) * 1000
-                log_service(f"Face verification timed out after {frames_tested} frames ({elapsed_total:.1f}ms).")
-                return {"status": "failed", "message": "Face verification timed out", "low_light": detected_low_light}
-            finally:
-                if boosted:
-                    # Keep brightness at 100% for 2.0s so illumination smoothly covers
-                    # the unlock wink feedback and LogonUI unlock, then restore original level
-                    threading.Timer(2.0, self.brightness.restore).start()
-                else:
-                    self.brightness.restore()
-                # ALWAYS release camera hardware immediately so LED turns off!
-                self.release_camera()
+    def _unlock_sound(self):
+        try:
+            from service.sound_config import load_sound, play_preview
+            self._play("Unlock", load_sound(), play_preview)
+        except Exception as exc:
+            log_service(f"Unlock sound could not play: {exc}")
+
+    def _failure_sound(self):
+        try:
+            from service.sound_config import load_failure_sound, play_preview
+            self._play("Failure", load_failure_sound(), play_preview)
+        except Exception as exc:
+            log_service(f"Failure sound could not play: {exc}")
+
+    @staticmethod
+    def _play(kind, choice, play):
+        # Played by this service, which keeps running in the signed-in session after Windows unlocks.
+        if choice and choice != "none":
+            log_service(f"{kind} sound: {os.path.basename(choice)}")
+        play(choice)
+
+    # ------------------------------------------------------------------
+    # Requests
+    # ------------------------------------------------------------------
+
+    def _safe_locked(self):
+        try:
+            return bool(self.locked_check())
+        except Exception:
+            return False
+
+    # Raw scores stay inside the service: any process of the user can ask for diagnostics, and a score
+    # oracle would let an attacker tune a presentation attack frame by frame.
+    PRIVATE_METRICS = ("identity_median", "passive_median")
+
+    def _public_result(self):
+        if not self.last_result:
+            return self.last_result
+        result = dict(self.last_result)
+        if isinstance(result.get("metrics"), dict):
+            result["metrics"] = {k: v for k, v in result["metrics"].items() if k not in self.PRIVATE_METRICS}
+        return result
+
+    def diagnostics(self):
+        return {
+            "status": "ok",
+            "service": "ready" if self.engine is not None and self.profile else "unconfigured",
+            "models": model_registry.status(),
+            "engine_error": self.engine_error,
+            "passive_backend": getattr(getattr(self.engine, "_passive", None), "backend", None),
+            "landmarker": bool(self.engine and self.engine.landmarker_available),
+            "profile": None if not self.profile else {
+                "templates": self.profile["count"], "schema": self.profile["schema"],
+                "model_current": self.profile.get("model_current", True), "created": self.profile.get("created"),
+                # Converted from a 1.x profile, whose samples were never liveness-checked.
+                "migrated": bool((self.profile.get("metadata") or {}).get("migrated_from"))},
+            "camera": dict(self.camera.status(), integrity=None if self.integrity.last is None else {
+                "status": self.integrity.last.status, "name": self.integrity.last.name,
+                "reason": self.integrity.last.reason}),
+            "retry": self.limiter.status(),
+            "last_result": self._public_result(),
+            "events": list(self.events),
+            "settings": describe(self.config),
+            "legacy_provider_seen": self.legacy_provider_seen,
+        }
+
+    def handle_request(self, raw: bytes, client_is_system: bool, send=None):
+        """Pure request handling (transport-independent). Returns the reply dict."""
+        try:
+            request = secure_ipc.parse_request(raw)
+        except secure_ipc.ProtocolError as exc:
+            return secure_ipc.error_result(f"bad_request:{exc}")
+
+        if request["kind"] == "v2":
+            kind = request["type"]
+            if kind == "ping":
+                return {"v": 2, "type": "pong"}
+            if kind == "status":
+                return {"v": 2, "type": "status", "status": "ready" if self.profile else "unconfigured"}
+            if kind == "diagnostics":
+                return self.diagnostics()
+            if not client_is_system:
+                return secure_ipc.error_result("access_denied", request.get("nonce"))
+            if request["scenario"] == "credui":
+                if not self.config.allow_credential_dialogs:
+                    return secure_ipc.error_result("credential_dialogs_disabled", request["nonce"])
+            elif not self._safe_locked():
+                # A sign-in secret is only ever released to unlock a locked (or switched-away) session.
+                return secure_ipc.error_result("session_not_locked", request["nonce"])
+            session = AuthenticationSession(request["nonce"], request["sid"], request["scenario"], self.config.session)
+            log_service(f"Sign-in verification requested ({request['scenario']}).")
+            return self.verify(session, send_progress=send, is_lock_screen=request["scenario"] != "credui")
+
+        command = request["command"]
+        if command == "PING":
+            return {"status": "ok", "message": "PONG"}
+        if command == "DIAGNOSTICS":
+            return self.diagnostics()
+        if command == "STATUS":
+            has_profile = self.profile is not None
+            return {"status": "ready" if has_profile else "unconfigured", "guard": True,
+                    "user": self.profile["username"] if has_profile else None}
+        if command in ("VERIFY", "VERIFY_LOCKSCREEN"):
+            if not client_is_system:
+                return {"status": "access_denied"}
+            if not self.config.allow_legacy_provider or not self.profile:
+                return {"status": "failed", "message": "Legacy provider protocol disabled"}
+            if not self._safe_locked():
+                # The old provider also typed into any "Windows Security" dialog (UAC, network
+                # prompts). Its requests are honoured only while the session is locked.
+                return {"status": "failed", "message": "Credential dialogs disabled"}
+            self.legacy_provider_seen = True
+            session = AuthenticationSession("0" * 32, self.profile["sid"], "unlock", self.config.session)
+            reply = self.verify(session, is_lock_screen=True)
+            legacy = {"status": reply["status"] if reply["status"] == "verified" else "failed",
+                      "message": reply.get("status_text", ""), "low_light": reply.get("low_light", False)}
+            for key in ("username", "sound", "pin", "password", "domain"):
+                if key in reply:
+                    legacy[key] = reply[key]
+            return legacy
+        if command == "SET_TIMEOUT":
+            argument = request.get("argument", "").lower()
+            seconds = None
+            if argument and argument not in ("never", "null"):
+                try:
+                    seconds = int(argument)
+                except ValueError:
+                    seconds = None
+            from service.presence_config import save_timeout
+            save_timeout(seconds)
+            self.presence_timeout = seconds
+            self.presence_max_missed_checks = max_missed_checks(seconds)
+            return {"status": "ok", "timeout": label(seconds), "seconds": seconds}
+        if command == "GET_TIMEOUT":
+            return {"status": "ok", "timeout": label(self.presence_timeout), "seconds": self.presence_timeout}
+        if command in ("STOP", "EXIT", "RESTART"):
+            return {"status": "ok", "message": "Stopping daemon", "_exit": True}
+        return {"status": "unknown_command"}
 
     def handle_client(self, h_pipe):
+        import win32file
+        import win32pipe
+        import pywintypes
+
+        def write(message, legacy=False):
+            # Legacy clients (old provider, desktop app) read one newline-terminated line, and the
+            # old provider expects json.dumps' default separators.
+            data = (json.dumps(message) + "\n").encode("utf-8") if legacy else secure_ipc.encode(message)
+            win32file.WriteFile(h_pipe, data)
+
+        def send_progress(message):
+            try:
+                write(message)
+                return True
+            except pywintypes.error:
+                return False
+
         try:
-            result, data = win32file.ReadFile(h_pipe, 4096)
-            cmd_str = data.decode('utf-8').strip()
-
-
-            response = {}
-            if cmd_str == "PING":
-                response = {"status": "ok", "message": "PONG"}
-            elif cmd_str == "STATUS":
-                has_prof = self.profile is not None
-                response = {
-                    "status": "ready" if has_prof else "unconfigured",
-                    "guard": True,
-                    "user": self.profile["username"] if has_prof else None
-                }
-            elif cmd_str in ("VERIFY", "VERIFY_LOCKSCREEN") and not system_client(h_pipe):
-                response = {"status": "access_denied"}
-            elif cmd_str in ("VERIFY", "VERIFY_LOCKSCREEN"):
-                log_service(f"Lock screen requested face verification ({cmd_str})...")
-                response = self.verify_current_face(timeout_sec=2.5, is_lock_screen=True)
-                log_service(f"Verification outcome: status={response.get('status')}")
-                if response.get("status") != "verified":
-                    # Failure sound: same playback code as the Settings preview (winsound, asynchronous).
-                    from service.sound_config import load_failure_sound, play_preview
-                    failure_sound = load_failure_sound()
-                    response["failure_sound"] = failure_sound
-                    try:
-                        play_preview(failure_sound)
-                    except Exception as exc:
-                        log_service(f"Failure sound could not play: {exc}")
-            elif cmd_str.startswith("SET_TIMEOUT"):
-                parts = cmd_str.split(None, 1)
-                sec_val = None
-                if len(parts) > 1 and parts[1].lower() != "never" and parts[1].lower() != "null":
-                    try:
-                        sec_val = int(parts[1])
-                    except ValueError:
-                        sec_val = None
-                from service.presence_config import save_timeout, label
-                save_timeout(sec_val)
-                self.presence_timeout = sec_val
-                self.presence_max_missed_checks = max_missed_checks(sec_val)
-                self.presence_missed_checks = 0
-                log_service(f"Presence timeout updated via pipe to: {label(sec_val)}")
-                response = {"status": "ok", "timeout": label(sec_val), "seconds": sec_val}
-            elif cmd_str == "GET_TIMEOUT":
-                from service.presence_config import label
-                response = {"status": "ok", "timeout": label(self.presence_timeout), "seconds": self.presence_timeout}
-            elif cmd_str in ("STOP", "EXIT", "RESTART"):
-                log_service("Received STOP/RESTART command. Terminating daemon process immediately...")
-                try:
-                    response = {"status": "ok", "message": "Stopping daemon"}
-                    res_bytes = (json.dumps(response) + "\n").encode('utf-8')
-                    win32file.WriteFile(h_pipe, res_bytes)
-                except Exception:
-                    pass
-                try:
-                    self.release_camera()
-                except Exception:
-                    pass
-                os._exit(0)
-            else:
-                response = {"status": "unknown_command"}
-
-            res_bytes = (json.dumps(response) + "\n").encode('utf-8')
-            win32file.WriteFile(h_pipe, res_bytes)
+            try:
+                _, raw = win32file.ReadFile(h_pipe, secure_ipc.MAX_MESSAGE)
+            except pywintypes.error as exc:
+                if exc.winerror == 234:  # ERROR_MORE_DATA: oversized request
+                    write(secure_ipc.error_result("bad_request:bad_length"))
+                return
+            is_system = system_client(h_pipe)
+            reply = self.handle_request(raw, is_system, send_progress)
+            legacy = not raw.lstrip().startswith(b"{") or "v" not in reply
+            should_exit = reply.pop("_exit", False)
+            write(reply, legacy=legacy)
             win32file.FlushFileBuffers(h_pipe)
-        except Exception as e:
-            log_service(f"Error handling pipe client: {e}")
+            if should_exit:
+                log_service("Received STOP/RESTART command. Terminating daemon process.")
+                os._exit(0)
+        except Exception as exc:
+            log_service(f"Error handling pipe client: {type(exc).__name__}")
         finally:
             try:
                 win32pipe.DisconnectNamedPipe(h_pipe)
@@ -578,40 +728,36 @@ class FaceDaemon:
                 pass
 
     def run_server(self):
+        import pywintypes
+        import win32pipe
         log_service(f"Haze Unlock Service active on {PIPE_NAME}")
-        log_service("Camera is IDLE (LED is OFF). Waiting for lock-screen requests and presence samples...")
-
         sa = get_pipe_security_attributes()
-
+        first = True
         while True:
             try:
+                # FILE_FLAG_FIRST_PIPE_INSTANCE on the first instance: fail if someone else owns the name.
+                open_mode = win32pipe.PIPE_ACCESS_DUPLEX | (0x00080000 if first else 0)
                 h_pipe = win32pipe.CreateNamedPipe(
-                    PIPE_NAME,
-                    win32pipe.PIPE_ACCESS_DUPLEX,
-                    win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT | 0x8,  # PIPE_REJECT_REMOTE_CLIENTS
-                    win32pipe.PIPE_UNLIMITED_INSTANCES,
-                    65536,
-                    65536,
-                    0,
-                    sa
-                )
-
+                    PIPE_NAME, open_mode,
+                    win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT | 0x8,
+                    win32pipe.PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, sa)
+                first = False
                 try:
                     win32pipe.ConnectNamedPipe(h_pipe, None)
                 except pywintypes.error as e:
-                    if e.winerror == 535:  # ERROR_PIPE_CONNECTED (client already connected)
-                        pass
-                    else:
+                    if e.winerror != 535:  # ERROR_PIPE_CONNECTED
                         raise
-
-                # Handle client in a thread so server never blocks listening
-                client_thread = threading.Thread(target=self.handle_client, args=(h_pipe,))
-                client_thread.daemon = True
-                client_thread.start()
-
-            except Exception as e:
-                log_service(f"Server loop exception: {e}")
+                threading.Thread(target=self.handle_client, args=(h_pipe,), daemon=True).start()
+            except pywintypes.error as exc:
+                if first and exc.winerror == 5:
+                    log_service("Another process already owns the Haze pipe name; refusing to start.")
+                    os._exit(1)
+                log_service(f"Server loop exception: {exc}")
                 time.sleep(0.05)
+            except Exception as exc:
+                log_service(f"Server loop exception: {exc}")
+                time.sleep(0.05)
+
 
 def acquire_daemon_instance():
     """Ensure only one FaceDaemon process runs at a time."""
