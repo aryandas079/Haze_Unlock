@@ -4,6 +4,18 @@ All notable changes to Haze Unlock are documented here.
 
 ## 1.0.3
 
+### Added
+- Portable release packaging in `Desktop/package-release.ps1` (reads `<Version>` from `Desktop/HazeUnlock.csproj`, auto-discovers Windows SDK build tools, accepts `-CertThumbprint` / `HAZE_SIGN_CERT_THUMBPRINT` / `-SkipSign` / `-SkipPublish`).
+- GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `pytest tests`, Desktop Release build, `SetupTests`, and native Credential Provider x64 build on `windows-latest`.
+
+### Changed
+- **Start service on sign-in**: starts only the background face service via Task Scheduler (`RestartOnFailure` every 1 minute, up to 3 retries) without opening the desktop app in the taskbar after a restart.
+- Non-blocking service startup: `service/face_service.py` opens its IPC pipe immediately while model loading and warm-up finish on a background thread; incoming verification requests wait up to 25 seconds for readiness.
+- Faster face unlock: reduced camera stabilization wait (`500 ms` -> `150 ms`) and lowered default `TemporalConfig.min_frames` (`5` -> `4`) and `min_window_ms` (`450 ms` -> `300 ms`).
+- Built-in speaker audio routing: `service/sound_config.py` routes unlock and failure chimes directly to the device's internal speakers via `winmm` `waveOut` instead of the current default audio output.
+- Hardened `credential_provider/build.bat` to locate MSVC via `vswhere.exe` only and propagate build exit codes.
+- Removed stale `FaceCredentialProvider.runtime.subsecond.*.dll` snapshot and dead `AppTask` helpers in `Desktop/AutoStart.cs`.
+
 ### Fixed
 - Walk-away lock: a single face detection no longer restarts the countdown. A face has to be seen in two of the last three checks, so a stray detection in an empty or dim room cannot keep the PC unlocked. Keyboard or mouse use still restarts it. The watcher's startup line shows the configured check interval.
 - Walk-away lock: the watcher now rests while Windows is locked. It used to miss the lock, keep using the camera on the lock screen (where the sign-in face check needs it) and lock again every 2 minutes.

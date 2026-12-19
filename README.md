@@ -103,7 +103,7 @@ The project combines low-level Windows operating system internals with modern de
 - **Standard RGB Camera Support**: Works on 720p/1080p laptop webcams and USB cameras without infrared. Known virtual cameras are refused.
 - **Native Animation**: Animated eye and status feedback near the top of the sign-in screen. Windows may show it on the PIN page instead of the clock page.
 - **Low-Light Lock Screen Illumination**: Displays a bold "Low lighting detected" subtitle and temporarily boosts display brightness to 100% *only* on the lock screen when ambient light is low, restoring your original brightness after verification without affecting desktop or video playback.
-- **Selectable Unlock Sound**: Choose between the default Windows Hello chime, Windows Unlock, Windows Notify, classic chimes, custom WAV files, or silent mode. The failure sound plays only when a face was seen and not accepted.
+- **Selectable Unlock Sound**: Choose between the default Windows Hello chime, Windows Unlock, Windows Notify, classic chimes, custom WAV files, or silent mode. Unlock and failure sounds route directly to the built-in device speakers via `winmm` `waveOut` rather than the active default output (e.g., Bluetooth headphones). The failure sound plays only when a face was seen and not accepted.
 - **Native Windows Spotlight Preserved**: Leaves Windows Spotlight, lock-screen wallpapers, and widgets untouched.
 - **Camera ownership**: the service coordinates camera access, uses recent frames, and releases the camera after an attempt.
 - **Immediate Activity-Aware Walk-Away Auto-Lock**: Tracks continuous wall-clock absence time and locks the workstation once the configured timeout elapses. Active typing or mouse input resets the timer to reduce premature locks during activity.
@@ -129,7 +129,7 @@ After a restart, sign in to Windows first. The face service runs in the user's s
 
 ### Provider and startup controls
 
-**Settings -> Advanced** offers **Register** and **Deregister** for the provider. Deregister keeps the saved profile, PIN copy and services. **Install** also configures startup. **Open on startup** controls the user sign-in tasks. If Task Scheduler is unavailable, the app can fall back to a per-user Run entry for the service.
+**Settings -> Advanced** offers **Register** and **Deregister** for the provider. Deregister keeps the saved profile, PIN copy and services. **Install** also configures startup. **Start service on sign-in** runs only the background face service at sign-in without opening the app window in the taskbar (with automatic restart-on-failure). If Task Scheduler is unavailable, the app can fall back to a per-user Run entry for the service.
 
 ---
 
@@ -205,7 +205,7 @@ flowchart TD
 - **No accuracy guarantee.** No anti-spoofing error rate is claimed yet, because none has been measured with physical attacks. Measure on your own camera with [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - **RGB-only limits.** High-quality masks, skilled video replays and video injected through a compromised driver or capture device may pass. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 - **Same-user malware** can read what you can read, including the saved PIN copy.
-- **The committed provider DLL has not been verified against the current source**. Rebuild it with `credential_provider\build.bat` before testing changes.
+- **Always rebuild after modifying provider source.** Rebuild `FaceCredentialProvider.dll` with `credential_provider\build.bat` after changing C++ files and test on a disposable VM first.
 - **Measured speed** (4-core cloud CPU, not a laptop): about 44 ms per analysed frame (P95 49 ms), models load in about 0.4 s. The earliest possible decision is about 0.5 s after the first usable frame; a challenge adds 2 to 5 s. Real unlock times on Windows have not been measured yet.
 
 ---

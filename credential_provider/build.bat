@@ -2,13 +2,21 @@
 setlocal
 
 set "VCVARS="
-if exist "D:\Visual Studio\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=D:\Visual Studio\VC\Auxiliary\Build\vcvars64.bat"
-if not defined VCVARS (
+if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
     for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2^>nul`) do (
         if exist "%%i\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%%i\VC\Auxiliary\Build\vcvars64.bat"
     )
 )
-if defined VCVARS call "%VCVARS%"
+if defined VCVARS (
+    call "%VCVARS%"
+) else (
+    where cl.exe >nul 2>&1
+    if errorlevel 1 (
+        echo [ERROR] MSVC x64 toolchain not found. Install Visual Studio Build Tools with C++ desktop tools.
+        endlocal
+        exit /b 1
+    )
+)
 
 echo ===================================================================
 echo        HAZE UNLOCK - CREDENTIAL PROVIDER BUILD
@@ -26,14 +34,15 @@ cl.exe /O2 /Oi /EHsc /std:c++17 /W3 /D_USRDLL /D_WINDLL /DUNICODE /D_UNICODE ^
     /OUT:FaceCredentialProvider.dll ^
     user32.lib advapi32.lib gdi32.lib shlwapi.lib ole32.lib secur32.lib gdiplus.lib wtsapi32.lib credui.lib winmm.lib dwmapi.lib bcrypt.lib
 
-if %ERRORLEVEL% equ 0 (
+set "BUILD_ERR=%ERRORLEVEL%"
+if %BUILD_ERR% equ 0 (
     echo.
     echo =======================================================
     echo [SUCCESS] FaceCredentialProvider.dll built successfully!
     echo =======================================================
 ) else (
     echo.
-    echo [ERROR] Build failed with code %ERRORLEVEL%
+    echo [ERROR] Build failed with code %BUILD_ERR%
 )
 
-endlocal
+endlocal & exit /b %BUILD_ERR%

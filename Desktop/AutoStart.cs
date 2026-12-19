@@ -18,7 +18,6 @@ internal static class AutoStart
 
     static string ServiceExe => Project.FileAt(@".venv\Scripts\pythonw.exe");
     static string ServiceArguments => $"\"{Project.FileAt(@"service\face_service.py")}\"";
-    static string AppExe => Environment.ProcessPath!;
 
     static dynamic Folder()
     {
@@ -124,12 +123,6 @@ internal static class AutoStart
         dynamic action = task.Definition.Actions.Item(1);
         return string.Equals((string)action.Path, command, StringComparison.OrdinalIgnoreCase)
             && (string)action.Arguments == arguments;
-    }
-
-    static bool Present(dynamic task)
-    {
-        dynamic action = task.Definition.Actions.Item(1);
-        return File.Exists((string)action.Path) && (string)action.Arguments == StartupArgument;
     }
 
     static void Register(dynamic folder, string name, string description, string command, string arguments, string workingDirectory)
