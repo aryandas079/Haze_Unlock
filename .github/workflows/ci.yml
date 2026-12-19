@@ -60,7 +60,7 @@ jobs:
         run: |
           python -m venv .venv
           .\.venv\Scripts\python.exe -m pip install --upgrade pip
-          .\.venv\Scripts\python.exe -m pip install pywin32
+          .\.venv\Scripts\python.exe -m pip install pywin32 numpy
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
